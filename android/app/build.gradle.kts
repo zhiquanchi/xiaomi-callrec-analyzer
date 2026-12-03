@@ -58,6 +58,8 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.commons.compress)
     implementation(libs.sherpa.onnx)
+    // 滑动多选（Google Photos 风格：长按后滑动批量选中）
+    implementation("com.github.Mironlive:swipe-select-compose:0.1.0")
     implementation(libs.litertlm)
     implementation(libs.litert.gpu)
     implementation(libs.kotlinx.coroutines.android)

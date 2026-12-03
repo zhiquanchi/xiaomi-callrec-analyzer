@@ -11,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,6 +39,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.mironlive.swipeselect.ActivationWhen
+import io.github.mironlive.swipeselect.SwipeSelectActivation
+import io.github.mironlive.swipeselect.rememberSwipeSelectState
+import io.github.mironlive.swipeselect.swipeSelect
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -66,9 +71,9 @@ fun CallRecScreen(
     var filter by remember { mutableStateOf("全部") }
     var menuOpen by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
-    // 选择模式：用户自己挑要分析哪几条，不做「全部/前 N 条」的自动批处理
-    var selectionMode by remember { mutableStateOf(false) }
-    val selectedIds = remember { mutableStateListOf<String>() }
+    // 选择状态交给 swipe-select-compose：长按后滑动即可连续选中（Google Photos 风格）
+    val selection = rememberSwipeSelectState<String>()
+    val listState = rememberLazyListState()
     var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -100,12 +105,16 @@ fun CallRecScreen(
                 title = { Text("通话录音分析") },
                 actions = {
                     IconButton(onClick = {
-                        selectionMode = !selectionMode
-                        if (!selectionMode) selectedIds.clear()
+                        if (selection.isSelectionMode) {
+                            selection.clear()
+                            selection.selectionMode = false
+                        } else {
+                            selection.selectionMode = true
+                        }
                     }) {
                         Icon(
-                            if (selectionMode) Icons.Default.Close else Icons.Default.CheckCircle,
-                            contentDescription = if (selectionMode) "退出选择" else "选择录音"
+                            if (selection.isSelectionMode) Icons.Default.Close else Icons.Default.CheckCircle,
+                            contentDescription = if (selection.isSelectionMode) "退出选择" else "选择录音"
                         )
                     }
                     IconButton(onClick = { onOpenRealtime() }) {
@@ -140,20 +149,20 @@ fun CallRecScreen(
             )
         },
         bottomBar = {
-            if (selectionMode) {
+            if (selection.isSelectionMode) {
                 Surface(tonalElevation = 3.dp) {
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("已选 ${selectedIds.size} 条", style = MaterialTheme.typography.bodyMedium)
+                        Text("已选 ${selection.count} 条", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
-                            selectionMode = false
-                            selectedIds.clear()
+                            selection.clear()
+                            selection.selectionMode = false
                         }) { Text("取消") }
                         Button(
-                            enabled = selectedIds.isNotEmpty() && !running,
+                            enabled = selection.count > 0 && !running,
                             onClick = { confirmDelete = true }
                         ) {
                             Text("删除选中录音")
@@ -251,16 +260,31 @@ fun CallRecScreen(
                     Text(if (loading) "正在扫描录音目录…" else "没有匹配的通话录音", color = Color.Gray)
                 }
             } else {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    // 长按任意一条进入选择并滑动连选；选择模式下横向划过也会选中
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .swipeSelect(
+                            state = selection,
+                            listState = listState,
+                            keyForIndex = { filtered.getOrNull(it)?.fileName },
+                            activation = listOf(
+                                SwipeSelectActivation.LongPress(`when` = ActivationWhen.Idle),
+                                SwipeSelectActivation.Pan()
+                            )
+                        )
+                ) {
                     items(filtered, key = { it.fileName }) { record ->
                         CallRow(
                             record = record,
-                            selectionMode = selectionMode,
-                            selected = selectedIds.contains(record.fileName),
+                            selectionMode = selection.isSelectionMode,
+                            selected = selection.isSelected(record.fileName),
                             onAnalyze = { CallRecController.analyzeOne(record) },
                             onClick = {
-                                if (selectionMode) {
-                                    if (!selectedIds.remove(record.fileName)) selectedIds.add(record.fileName)
+                                if (selection.isSelectionMode) {
+                                    selection.toggle(record.fileName)
                                 } else {
                                     onOpenDetail(record.fileName)
                                 }
@@ -274,7 +298,7 @@ fun CallRecScreen(
     }
 
     if (confirmDelete) {
-        val count = selectedIds.size
+        val count = selection.count
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除录音") },
@@ -282,12 +306,12 @@ fun CallRecScreen(
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    val targets = records.filter { it.fileName in selectedIds }
+                    val targets = records.filter { it.fileName in selection.selected }
                     scope.launch {
                         val (ok, failed) = CallRecController.deleteRecords(targets)
                         exportMessage = if (failed == 0) "已删除 $ok 条录音" else "已删除 $ok 条，失败 $failed 条"
-                        selectedIds.clear()
-                        selectionMode = false
+                        selection.clear()
+                        selection.selectionMode = false
                     }
                 }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
             },
