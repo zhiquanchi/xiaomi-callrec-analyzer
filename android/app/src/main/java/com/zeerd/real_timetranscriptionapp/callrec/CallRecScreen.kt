@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileDownload
@@ -151,20 +152,12 @@ fun CallRecScreen(
                             selectionMode = false
                             selectedIds.clear()
                         }) { Text("取消") }
-                        TextButton(
-                            enabled = selectedIds.isNotEmpty() && !running,
-                            onClick = { confirmDelete = true }
-                        ) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                        Spacer(Modifier.width(8.dp))
                         Button(
                             enabled = selectedIds.isNotEmpty() && !running,
-                            onClick = {
-                                val targets = records.filter { it.fileName in selectedIds }
-                                selectionMode = false
-                                selectedIds.clear()
-                                CallRecController.analyzeList(targets)
-                            }
-                        ) { Text("分析选中") }
+                            onClick = { confirmDelete = true }
+                        ) {
+                            Text("删除选中录音")
+                        }
                     }
                 }
             }
@@ -264,6 +257,7 @@ fun CallRecScreen(
                             record = record,
                             selectionMode = selectionMode,
                             selected = selectedIds.contains(record.fileName),
+                            onAnalyze = { CallRecController.analyzeOne(record) },
                             onClick = {
                                 if (selectionMode) {
                                     if (!selectedIds.remove(record.fileName)) selectedIds.add(record.fileName)
@@ -363,6 +357,7 @@ private fun CallRow(
     record: CallRecord,
     selectionMode: Boolean,
     selected: Boolean,
+    onAnalyze: () -> Unit,
     onClick: () -> Unit
 ) {
     Row(
@@ -405,7 +400,17 @@ private fun CallRow(
                 )
             }
         }
-        Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
+        if (!selectionMode && record.result == null) {
+            IconButton(onClick = onAnalyze, enabled = record.checkState != AnalysisState.RUNNING) {
+                Icon(
+                    Icons.Default.AutoAwesome,
+                    contentDescription = "分析这一条",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        } else {
+            Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 
