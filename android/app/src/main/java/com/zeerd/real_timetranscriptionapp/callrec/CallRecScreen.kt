@@ -452,6 +452,8 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
     }
 
     var playing by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val player = remember { MediaPlayer() }
     DisposableEffect(record.filePath) {
         onDispose {
@@ -512,8 +514,13 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                     }
                 }
                 result == null -> {
-                    Button(onClick = { CallRecController.analyzeOne(record) }, enabled = !running) {
-                        Text("开始分析")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { CallRecController.analyzeOne(record) }, enabled = !running) {
+                            Text("开始分析")
+                        }
+                        TextButton(enabled = !running, onClick = { confirmDelete = true }) {
+                            Text("删除录音", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                     record.errorMessage?.let {
                         Spacer(Modifier.height(8.dp))
@@ -570,8 +577,11 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                         OutlinedButton(onClick = { CallRecController.analyzeOne(record) }, enabled = !running) {
                             Text("重新分析")
                         }
-                        TextButton(onClick = { CallRecController.deleteResult(record.fileName) }) {
-                            Text("删除结果", color = MaterialTheme.colorScheme.error)
+                        TextButton(
+                            enabled = !running,
+                            onClick = { confirmDelete = true }
+                        ) {
+                            Text("删除录音", color = MaterialTheme.colorScheme.error)
                         }
                     }
 
@@ -595,6 +605,33 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        val hasResult = record.result != null
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除录音") },
+            text = {
+                Text(
+                    if (hasResult) "将删除这条通话录音文件和它的本地模型分析结果，文件从手机中永久删除，无法恢复。"
+                    else "将删除这条通话录音文件，文件从手机中永久删除，无法恢复。"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        runCatching { player.stop() }
+                        CallRecController.deleteRecords(listOf(record))
+                        onBack()
+                    }
+                }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
     }
 }
 
