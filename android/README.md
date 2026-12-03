@@ -58,6 +58,14 @@ adb push <模型> /sdcard/Download/
 adb shell run-as com.zeerd.callrecai cp /sdcard/Download/<模型> files/models/<模型目录>/
 ```
 
+## 界面
+
+- 主色 #4F63FF（通话蓝）+ #00A6A9（青绿）渐变，圆角卡片（18–22dp），支持浅色/深色；
+- 顶部统计卡展示总条数、已分析数量和进度条；
+- 列表卡片带头像首字母、分类彩色徽标、时长/号码、意图预览，未分析条目右侧一键「分析这一条」；
+- 详情页：渐变意图卡 + 摘要/大纲/待办/转写分卡展示，底部播放、重新分析、删除；
+- 应用图标为渐变底 + 电话图标（取自 Google Material Symbols，Apache-2.0）。
+
 ## 构建
 
 ```bash

@@ -13,15 +13,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -33,6 +37,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -50,13 +56,30 @@ import java.util.Locale
 
 private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
 
+// 分类配色：同一分类在列表/详情里颜色一致
+private fun categoryColor(category: String): Color = when (category) {
+    "快递物流" -> Color(0xFF2F7CF6)
+    "外卖生鲜" -> Color(0xFFFF7A45)
+    "银行金融" -> Color(0xFF1F9D6B)
+    "保险理财" -> Color(0xFF6E56CF)
+    "房产中介" -> Color(0xFFB7791F)
+    "求职招聘" -> Color(0xFF0E9AA7)
+    "政务公共服务" -> Color(0xFF3D6BB3)
+    "电商客服" -> Color(0xFFE0526B)
+    "运营商" -> Color(0xFF5B7CFA)
+    "推销骚扰" -> Color(0xFFD64545)
+    "亲友" -> Color(0xFFE8871E)
+    "工作同事" -> Color(0xFF7A5AF8)
+    "医疗健康" -> Color(0xFF16A394)
+    else -> Color(0xFF7C8398)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallRecScreen(
     onOpenDetail: (String) -> Unit,
     onOpenRealtime: () -> Unit
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val records by CallRecController.records.collectAsState()
     val loading by CallRecController.loading.collectAsState()
@@ -71,7 +94,6 @@ fun CallRecScreen(
     var filter by remember { mutableStateOf("全部") }
     var menuOpen by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
-    // 选择状态交给 swipe-select-compose：长按后滑动即可连续选中（Google Photos 风格）
     val selection = rememberSwipeSelectState<String>()
     val listState = rememberLazyListState()
     var confirmDelete by remember { mutableStateOf(false) }
@@ -97,12 +119,29 @@ fun CallRecScreen(
             matchQuery && matchFilter
         }
     }
-    val pending = remember(records) { records.filter { it.result == null } }
+    val analyzedCount = records.count { it.result != null }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("通话录音分析") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                title = {
+                    Column {
+                        Text(
+                            "通话录音",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "本地模型 · 离线分析",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
                 actions = {
                     IconButton(onClick = {
                         if (selection.isSelectionMode) {
@@ -114,29 +153,38 @@ fun CallRecScreen(
                     }) {
                         Icon(
                             if (selection.isSelectionMode) Icons.Default.Close else Icons.Default.CheckCircle,
-                            contentDescription = if (selection.isSelectionMode) "退出选择" else "选择录音"
+                            contentDescription = if (selection.isSelectionMode) "退出选择" else "选择录音",
+                            tint = if (selection.isSelectionMode) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(onClick = { onOpenRealtime() }) {
-                        Icon(Icons.Default.Mic, contentDescription = "实时转写")
+                    IconButton(onClick = onOpenRealtime) {
+                        Icon(Icons.Default.Mic, contentDescription = "实时转写", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton(onClick = {
                         scope.launch {
-                            exportMessage = CallRecController.exportCsv()?.let { "已导出到下载目录：$it" } ?: "还没有可导出的分析结果"
+                            exportMessage = CallRecController.exportCsv()
+                                ?.let { "已导出到下载目录：$it" } ?: "还没有可导出的分析结果"
                         }
                     }) {
-                        Icon(Icons.Default.FileDownload, contentDescription = "导出 CSV")
-                    }
-                    IconButton(onClick = { CallRecController.refresh() }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "重新扫描")
+                        Icon(Icons.Default.FileDownload, contentDescription = "导出 CSV", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "更多")
+                            Icon(Icons.Default.Settings, contentDescription = "更多", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("取消分析") },
+                                leadingIcon = { Icon(Icons.Default.Refresh, null) },
+                                text = { Text("重新扫描录音") },
+                                onClick = {
+                                    menuOpen = false
+                                    CallRecController.refresh()
+                                }
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Close, null) },
+                                text = { Text("取消当前分析") },
                                 enabled = running,
                                 onClick = {
                                     menuOpen = false
@@ -150,120 +198,72 @@ fun CallRecScreen(
         },
         bottomBar = {
             if (selection.isSelectionMode) {
-                Surface(tonalElevation = 3.dp) {
+                Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("已选 ${selection.count} 条", style = MaterialTheme.typography.bodyMedium)
+                        Text("已选 ${selection.count} 条", fontWeight = FontWeight.Medium)
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = {
                             selection.clear()
                             selection.selectionMode = false
                         }) { Text("取消") }
+                        Spacer(Modifier.width(8.dp))
                         Button(
                             enabled = selection.count > 0 && !running,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                             onClick = { confirmDelete = true }
-                        ) {
-                            Text("删除选中录音")
-                        }
+                        ) { Text("删除") }
                     }
                 }
             }
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
-            if (!hasPermission) {
-                PermissionCard()
-            }
+            if (!hasPermission) PermissionCard()
 
-            if (running || progressText != null) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text(
-                        progressText ?: "准备中…",
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = { progressFraction },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                placeholder = { Text("搜索联系人或转写内容") },
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-                singleLine = true
+            StatsCard(
+                total = records.size,
+                analyzed = analyzedCount,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val chips = buildList {
-                    add("全部")
-                    add("未分析")
-                    add("已分析")
-                    records.mapNotNull { it.result?.category }.distinct().forEach { add(it) }
-                }
-                ScrollableRow {
-                    chips.forEach { label ->
-                        FilterChip(
-                            selected = filter == label,
-                            onClick = { filter = label },
-                            label = { Text(label, fontSize = 12.sp) }
-                        )
-                    }
-                }
+            if (running || progressText != null) {
+                ProgressCard(
+                    text = progressText ?: "准备中…",
+                    fraction = progressFraction,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
 
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            SearchBar(query) { query = it }
+
+            FilterRow(
+                selected = filter,
+                categories = records.mapNotNull { it.result?.category }.distinct(),
+                onSelect = { filter = it }
+            )
+
+            if (scanMessage != null) {
                 Text(
-                    "共 ${records.size} 条 · 已分析 ${records.count { it.result != null }} · 未分析 ${pending.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            }
-            if (dirPath.isNotBlank()) {
-                Text(
-                    dirPath,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            scanMessage?.let { msg ->
-                Text(
-                    msg,
+                    scanMessage!!,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
                 )
             }
 
-            HorizontalDivider()
-
             if (filtered.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (loading) "正在扫描录音目录…" else "没有匹配的通话录音", color = Color.Gray)
-                }
+                EmptyState(loading, hasPermission)
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    // 长按任意一条进入选择并滑动连选；选择模式下横向划过也会选中
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .swipeSelect(
@@ -271,27 +271,22 @@ fun CallRecScreen(
                             listState = listState,
                             keyForIndex = { filtered.getOrNull(it)?.fileName },
                             activation = listOf(
-                                // Idle 和选择模式下都支持「长按后拖动」连选
                                 SwipeSelectActivation.LongPress(`when` = ActivationWhen.Always),
                                 SwipeSelectActivation.Pan()
                             )
                         )
                 ) {
                     items(filtered, key = { it.fileName }) { record ->
-                        CallRow(
+                        CallCard(
                             record = record,
                             selectionMode = selection.isSelectionMode,
                             selected = selection.isSelected(record.fileName),
                             onAnalyze = { CallRecController.analyzeOne(record) },
                             onClick = {
-                                if (selection.isSelectionMode) {
-                                    selection.toggle(record.fileName)
-                                } else {
-                                    onOpenDetail(record.fileName)
-                                }
+                                if (selection.isSelectionMode) selection.toggle(record.fileName)
+                                else onOpenDetail(record.fileName)
                             }
                         )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     }
                 }
             }
@@ -299,11 +294,12 @@ fun CallRecScreen(
     }
 
     if (confirmDelete) {
-        val count = selection.count
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除录音") },
-            text = { Text("将删除选中的 $count 条通话录音文件（含已生成的分析结果），文件从手机中永久删除，无法恢复。") },
+            text = {
+                Text("将删除选中的 ${selection.count} 条通话录音文件（含已生成的分析结果），文件从手机中永久删除，无法恢复。")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -331,12 +327,310 @@ fun CallRecScreen(
     }
 }
 
+/* ---------------- 列表页组件 ---------------- */
+
 @Composable
-private fun ScrollableRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+private fun StatsCard(total: Int, analyzed: Int, modifier: Modifier = Modifier) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(listOf(primary, secondary)))
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "$total",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        "条通话录音",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        "已分析 $analyzed",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White
+                    )
+                    Text(
+                        "未分析 ${(total - analyzed).coerceAtLeast(0)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { if (total == 0) 0f else analyzed.toFloat() / total },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.25f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProgressCard(text: String, fraction: Float, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(top = 8.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchBar(value: String, onChange: (String) -> Unit) {
+    TextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        placeholder = { Text("搜索联系人或转写内容", fontSize = 14.sp) },
+        leadingIcon = { Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+        singleLine = true,
+        shape = RoundedCornerShape(18.dp),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent
+        )
+    )
+}
+
+@Composable
+private fun FilterRow(selected: String, categories: List<String>, onSelect: (String) -> Unit) {
+    val chips = buildList {
+        add("全部"); add("未分析"); add("已分析")
+        categories.forEach { add(it) }
+    }
     Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) { content() }
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        chips.forEach { label ->
+            val active = selected == label
+            Surface(
+                shape = CircleShape,
+                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                onClick = { onSelect(label) }
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!active && label !in listOf("全部", "未分析", "已分析")) {
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(categoryColor(label))
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        label,
+                        fontSize = 12.sp,
+                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallCard(
+    record: CallRecord,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onAnalyze: () -> Unit,
+    onClick: () -> Unit
+) {
+    val accent = record.result?.let { categoryColor(it.category) } ?: MaterialTheme.colorScheme.primary
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 0.dp else 1.dp)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selectionMode) {
+                Checkbox(checked = selected, onCheckedChange = { onClick() })
+                Spacer(Modifier.width(6.dp))
+            }
+            Avatar(record.displayTitle, accent)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        record.displayTitle,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    record.result?.let {
+                        Spacer(Modifier.width(8.dp))
+                        CategoryBadge(it.category)
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    buildString {
+                        append(timeFormat.format(Date(record.startTimeMs)))
+                        append(" · ")
+                        append(formatDuration(record.durationMs))
+                        if (record.phoneNumber.isNotBlank()) {
+                            append(" · ")
+                            append(record.phoneNumber)
+                        }
+                    },
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val intent = record.result?.intent
+                if (intent != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        intent,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (record.checkState == AnalysisState.RUNNING) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("正在分析…", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                } else if (record.checkState == AnalysisState.FAILED) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        record.errorMessage ?: "分析失败",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            if (!selectionMode && record.result == null) {
+                FilledIconButton(
+                    onClick = onAnalyze,
+                    enabled = record.checkState != AnalysisState.RUNNING,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(Icons.Default.AutoAwesome, "分析这一条", Modifier.size(18.dp))
+                }
+            } else {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    null,
+                    tint = accent.copy(alpha = 0.7f),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Avatar(name: String, color: Color) {
+    val initial = name.trim().take(1).ifBlank { "?" }
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.14f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(initial, color = color, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    }
+}
+
+@Composable
+private fun CategoryBadge(category: String) {
+    val color = categoryColor(category)
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.12f))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(category, fontSize = 10.sp, color = color, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun EmptyState(loading: Boolean, hasPermission: Boolean) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            if (hasPermission) Icons.Default.Inbox else Icons.Default.Lock,
+            null,
+            modifier = Modifier.size(56.dp),
+            tint = MaterialTheme.colorScheme.outline
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            when {
+                loading -> "正在扫描录音目录…"
+                !hasPermission -> "授权后即可看到通话录音"
+                else -> "没有匹配的通话录音"
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
 
 @Composable
@@ -344,21 +638,22 @@ private fun PermissionCard() {
     val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth().padding(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Warning, null)
+                Icon(Icons.Default.Lock, null)
                 Spacer(Modifier.width(8.dp))
-                Text("需要「所有文件访问」权限", fontWeight = FontWeight.Bold)
+                Text("需要「所有文件访问」权限", fontWeight = FontWeight.SemiBold)
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
-                "通话录音存放在 /storage/emulated/0/MIUI/sound_recorder/call_rec/，" +
-                    "Android 11+ 需要用「所有文件访问」权限才能直接读取。",
+                "通话录音在 /storage/emulated/0/MIUI/sound_recorder/call_rec/ ，" +
+                    "Android 11+ 需要该权限才能直接读取。",
                 style = MaterialTheme.typography.bodySmall
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Button(onClick = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     runCatching {
@@ -377,87 +672,7 @@ private fun PermissionCard() {
     }
 }
 
-@Composable
-private fun CallRow(
-    record: CallRecord,
-    selectionMode: Boolean,
-    selected: Boolean,
-    onAnalyze: () -> Unit,
-    onClick: () -> Unit
-) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (selectionMode) {
-            Checkbox(checked = selected, onCheckedChange = { onClick() })
-            Spacer(Modifier.width(8.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(record.displayTitle, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.width(8.dp))
-                record.result?.let { CategoryBadge(it.category) }
-                if (record.checkState == AnalysisState.RUNNING) {
-                    Spacer(Modifier.width(8.dp))
-                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
-                }
-                if (record.checkState == AnalysisState.FAILED) {
-                    Spacer(Modifier.width(8.dp))
-                    Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "${timeFormat.format(Date(record.startTimeMs))} · ${formatDuration(record.durationMs)}" +
-                    if (record.phoneNumber.isNotBlank()) " · ${record.phoneNumber}" else "",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            val intentText = record.result?.intent
-            if (intentText != null) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    intentText,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        if (!selectionMode && record.result == null) {
-            IconButton(onClick = onAnalyze, enabled = record.checkState != AnalysisState.RUNNING) {
-                Icon(
-                    Icons.Default.AutoAwesome,
-                    contentDescription = "分析这一条",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        } else {
-            Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-@Composable
-private fun CategoryBadge(category: String) {
-    val color = when (category) {
-        "快递物流", "外卖生鲜" -> Color(0xFF1976D2)
-        "银行金融", "保险理财" -> Color(0xFF2E7D32)
-        "房产中介", "求职招聘" -> Color(0xFF6A1B9A)
-        "政务公共服务" -> Color(0xFF00695C)
-        "推销骚扰" -> Color(0xFFC62828)
-        "工作同事", "亲友" -> Color(0xFFEF6C00)
-        else -> Color(0xFF616161)
-    }
-    Box(
-        Modifier
-            .background(color.copy(alpha = 0.12f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-    ) {
-        Text(category, fontSize = 10.sp, color = color)
-    }
-}
+/* ---------------- 详情页 ---------------- */
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -488,145 +703,164 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(record.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = { Text(record.displayTitle, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回") }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        if (playing) {
-                            runCatching { player.stop() }
-                            playing = false
-                        } else {
-                            runCatching {
-                                player.reset()
-                                player.setDataSource(record.filePath)
-                                player.prepare()
-                                player.start()
-                                player.setOnCompletionListener { playing = false }
-                                playing = true
+                    FilledIconButton(
+                        onClick = {
+                            if (playing) {
+                                runCatching { player.stop() }
+                                playing = false
+                            } else {
+                                runCatching {
+                                    player.reset()
+                                    player.setDataSource(record.filePath)
+                                    player.prepare()
+                                    player.start()
+                                    player.setOnCompletionListener { playing = false }
+                                    playing = true
+                                }
                             }
-                        }
-                    }) {
-                        Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, "播放")
+                        },
+                        modifier = Modifier.size(38.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        )
+                    ) {
+                        Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, "播放", Modifier.size(20.dp))
                     }
+                    Spacer(Modifier.width(8.dp))
                 }
             )
         }
     ) { padding ->
         val result = record.result
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+            Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
-            Text(
-                "${timeFormat.format(Date(record.startTimeMs))} · ${formatDuration(record.durationMs)}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (record.phoneNumber.isNotBlank()) {
-                Text(record.phoneNumber, style = MaterialTheme.typography.labelMedium)
-            }
+            HeaderCard(record)
+
             Spacer(Modifier.height(12.dp))
 
             when {
                 record.checkState == AnalysisState.RUNNING -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("正在分析…")
+                    InfoCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text("正在分析…")
+                        }
                     }
                 }
                 result == null -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    InfoCard {
+                        Text("还没有分析这条录音", fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "点击下方按钮，用本地模型转写并生成意图与大纲。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(12.dp))
                         Button(onClick = { CallRecController.analyzeOne(record) }, enabled = !running) {
+                            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text("开始分析")
                         }
-                        TextButton(enabled = !running, onClick = { confirmDelete = true }) {
-                            Text("删除录音", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    record.errorMessage?.let {
-                        Spacer(Modifier.height(8.dp))
-                        Text("上次失败：$it", color = MaterialTheme.colorScheme.error)
                     }
                 }
                 else -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CategoryBadge(result.category)
-                        Spacer(Modifier.width(8.dp))
-                        AssistChip(onClick = {}, label = { Text(result.sentiment, fontSize = 11.sp) })
-                        Spacer(Modifier.width(6.dp))
-                        AssistChip(onClick = {}, label = { Text("紧急度 ${result.urgency}", fontSize = 11.sp) })
-                        Spacer(Modifier.width(6.dp))
+                    IntentCard(result)
+                    Spacer(Modifier.height(12.dp))
+                    SectionCard("摘要") { Text(result.summary.ifBlank { "（无）" }) }
+                    if (result.outline.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        SectionCard("大纲") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                result.outline.forEachIndexed { index, item ->
+                                    Row {
+                                        Box(
+                                            Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                "${index + 1}",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(item, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (result.actionItems.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        SectionCard("待办") {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                result.actionItems.forEach { item ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.CheckCircle,
+                                            null,
+                                            Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.secondary
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(item, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SectionCard("转写全文") {
+                        SelectionContainer {
+                            Text(
+                                result.transcript.ifBlank { "（没有识别到语音）" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            if (result.source == "llm") "本地模型" else "规则",
+                            "ASR ${result.asrCostMs / 1000}s · 模型 ${result.llmCostMs / 1000}s",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text("通话意图", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(result.intent, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(12.dp))
-
-                    Text("摘要", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                    Text(result.summary.ifBlank { "（无）" })
-
-                    if (result.outline.isNotEmpty()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text("大纲", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                        result.outline.forEach { item ->
-                            Row(Modifier.padding(vertical = 2.dp)) {
-                                Text("• ", color = MaterialTheme.colorScheme.primary)
-                                Text(item)
-                            }
-                        }
-                    }
-
-                    if (result.actionItems.isNotEmpty()) {
-                        Spacer(Modifier.height(12.dp))
-                        Text("待办", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                        result.actionItems.forEach { item ->
-                            Row(Modifier.padding(vertical = 2.dp)) {
-                                Icon(Icons.Default.CheckCircle, null, Modifier.size(14.dp).padding(top = 2.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(6.dp))
-                                Text(item)
-                            }
-                        }
-                    }
-
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { CallRecController.analyzeOne(record) }, enabled = !running) {
-                            Text("重新分析")
-                        }
-                        TextButton(
+                        OutlinedButton(
+                            onClick = { CallRecController.analyzeOne(record) },
                             enabled = !running,
-                            onClick = { confirmDelete = true }
-                        ) {
-                            Text("删除录音", color = MaterialTheme.colorScheme.error)
-                        }
+                            modifier = Modifier.weight(1f)
+                        ) { Text("重新分析") }
+                        OutlinedButton(
+                            onClick = { confirmDelete = true },
+                            enabled = !running,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) { Text("删除录音") }
                     }
-
-                    Spacer(Modifier.height(16.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(12.dp))
-                    Text("转写全文", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.height(6.dp))
-                    SelectionContainer {
-                        Text(
-                            result.transcript.ifBlank { "（没有识别到语音）" },
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "ASR ${result.asrCostMs / 1000}s · 模型 ${result.llmCostMs / 1000}s",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
@@ -657,6 +891,117 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                 TextButton(onClick = { confirmDelete = false }) { Text("取消") }
             }
         )
+    }
+}
+
+@Composable
+private fun HeaderCard(record: CallRecord) {
+    val accent = record.result?.let { categoryColor(it.category) } ?: MaterialTheme.colorScheme.primary
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Avatar(record.displayTitle, accent)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(record.displayTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (record.phoneNumber.isNotBlank()) {
+                    Text(
+                        record.phoneNumber,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${timeFormat.format(Date(record.startTimeMs))} · ${formatDuration(record.durationMs)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            record.result?.let { CategoryBadge(it.category) }
+        }
+    }
+}
+
+@Composable
+private fun IntentCard(result: CallAnalysisResult) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(listOf(primary, secondary)))
+                .padding(18.dp)
+        ) {
+            Text("通话意图", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                result.intent,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(result.sentiment, Color.White)
+                Pill("紧急度 ${result.urgency}", Color.White)
+                Pill(if (result.source == "llm") "本地模型" else "规则", Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Pill(text: String, color: Color) {
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.18f))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(text, fontSize = 11.sp, color = color, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun InfoCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.padding(16.dp), content = content)
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
     }
 }
 
