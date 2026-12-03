@@ -112,10 +112,10 @@ class ModelManager(private val context: Context) {
             id = "llm-minicpm5-1b",
             name = "MiniCPM5-1B (LiteRT)",
             description = "MiniCPM5-1B is the first model in the MiniCPM5 series from OpenBMB.",
-            encoderUrl = "https://huggingface.co/litert-community/MiniCPM5-1B/resolve/main/minicpm_dynamic_wi8_afp32_gpu_opt.litertlm?download=true", 
+            encoderUrl = "https://huggingface.co/litert-community/MiniCPM5-1B/resolve/main/minicpm_wi4b32_wi8_afp32_gpu_opt.litertlm?download=true", 
             decoderUrl = "",
             tokensUrl = "",
-            sizeLabel = "~1.0GB",
+            sizeLabel = "~793MB",
             category = ModelCategory.LLM
         )
     )

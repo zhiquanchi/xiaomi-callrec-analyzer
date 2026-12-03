@@ -188,6 +188,35 @@ object CallRecController {
         _records.value = _records.value.map { if (it.fileName == fileName) transform(it) else it }
     }
 
+    /**
+     * 删除用户选中的录音文件（连同已生成的分析结果）。
+     * 需要「所有文件访问」权限，否则 File.delete() 会失败。
+     * @return Pair(成功条数, 失败条数)
+     */
+    suspend fun deleteRecords(targets: List<CallRecord>): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        var ok = 0
+        var failed = 0
+        val deletedIds = mutableListOf<String>()
+        for (record in targets) {
+            val file = File(record.filePath)
+            val deleted = runCatching { file.exists() && file.delete() }.getOrDefault(false)
+            if (deleted) {
+                ok++
+                deletedIds.add(record.fileName)
+                store.remove(record.fileName)
+            } else {
+                failed++
+                Log.w(TAG, "删除失败: ${record.filePath}")
+            }
+        }
+        if (deletedIds.isNotEmpty()) {
+            val idSet = deletedIds.toHashSet()
+            _records.value = _records.value.filterNot { it.fileName in idSet }
+        }
+        Log.i(TAG, "删除录音完成：成功 $ok，失败 $failed")
+        ok to failed
+    }
+
     fun resultOf(fileName: String): CallAnalysisResult? =
         _records.value.firstOrNull { it.fileName == fileName }?.result ?: store.get(fileName)
 

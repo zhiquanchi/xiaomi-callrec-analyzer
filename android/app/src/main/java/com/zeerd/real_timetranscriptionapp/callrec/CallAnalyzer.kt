@@ -62,7 +62,7 @@ class CallAnalyzer(
             }.getOrNull().orEmpty()
             llmCost = System.currentTimeMillis() - llmStart
 
-            val parsed = parseJson(raw)
+            val parsed = parseJson(raw, transcript.text)
             if (parsed != null) {
                 return@withContext parsed.copy(
                     transcript = transcript.text,
@@ -83,17 +83,15 @@ class CallAnalyzer(
     }
 
     private fun systemPrompt(): String = """
-        你是通话录音分析助手。你会收到一段电话通话的语音转写文本和联系人信息。
-        你的任务是判断这通电话的意图，并给出结构化大纲。
-        必须只输出一个 JSON 对象，不要输出解释、不要用 Markdown 代码块。
-        JSON 字段：
-        - intent: 一句话概括来电/去电目的（20 字以内）
-        - category: 从 [快递物流, 外卖生鲜, 银行金融, 保险理财, 房产中介, 求职招聘, 政务公共服务, 电商客服, 运营商, 推销骚扰, 亲友, 工作同事, 医疗健康, 其他] 中选一个
-        - summary: 2-3 句话摘要
-        - outline: 字符串数组，3-6 条要点（谁说/讨论了什么/结论）
-        - actionItems: 字符串数组，需要跟进的事项；没有就空数组
-        - sentiment: 正面/中性/负面
-        - urgency: 高/中/低
+        你是通话录音分析助手。输入是一通电话的转写文本和联系人信息，请输出结构化分析。
+        只输出 JSON，不要解释，不要 Markdown。
+
+        示例输入：联系人：顺丰快递；文本：你好快递到了放在门口驿站了。
+        示例输出：{"intent":"通知快递已放到驿站","category":"快递物流","summary":"快递员告知包裹已放至门口驿站，需自行取件。","outline":["快递员说明包裹已送达","包裹放在门口驿站","用户需自行取件"],"actionItems":["去驿站取快递"],"sentiment":"中性","urgency":"低"}
+
+        intent 必须是描述目的的一句话，不能直接写分类名。
+        category 只能从 [快递物流, 外卖生鲜, 银行金融, 保险理财, 房产中介, 求职招聘, 政务公共服务, 电商客服, 运营商, 推销骚扰, 亲友, 工作同事, 医疗健康, 其他] 中选一个。
+        outline 是 3-5 条具体要点，不要重复分类名，不要照抄摘要。
     """.trimIndent()
 
     private fun buildUserPrompt(record: CallRecord, transcript: String): String {
@@ -118,14 +116,14 @@ class CallAnalyzer(
         return text.take(head) + "\n……（中间省略 ${text.length - MAX_TRANSCRIPT_CHARS} 字）……\n" + text.takeLast(tail)
     }
 
-    private fun parseJson(raw: String): CallAnalysisResult? {
+    private fun parseJson(raw: String, transcript: String): CallAnalysisResult? {
         if (raw.isBlank()) return null
         val start = raw.indexOf('{')
         val end = raw.lastIndexOf('}')
         if (start < 0 || end <= start) return null
         return runCatching {
             val obj = JSONObject(raw.substring(start, end + 1))
-            CallAnalysisResult(
+            val result = CallAnalysisResult(
                 intent = obj.optString("intent").ifBlank { "未判断" },
                 category = normalizeCategory(obj.optString("category")),
                 summary = obj.optString("summary"),
@@ -135,6 +133,7 @@ class CallAnalyzer(
                 urgency = obj.optString("urgency", "低"),
                 transcript = ""
             )
+            sanitize(result, transcript)
         }.getOrNull()
     }
 
@@ -146,6 +145,47 @@ class CallAnalyzer(
             if (s.isNotEmpty()) out.add(s)
         }
         return out
+    }
+
+    /**
+     * 1B 小模型常把分类名直接写进 intent / outline，或把摘要原样抄进大纲。
+     * 这里做一次清洗，保证界面上永远是「一句话意图 + 若干条具体要点」。
+     */
+    private fun sanitize(result: CallAnalysisResult, transcript: String): CallAnalysisResult {
+        val categoryNames = setOf(
+            "快递物流", "外卖生鲜", "银行金融", "保险理财", "房产中介", "求职招聘",
+            "政务公共服务", "电商客服", "运营商", "推销骚扰", "亲友", "工作同事", "医疗健康", "其他"
+        )
+        var intent = result.intent.trim()
+        if (intent.length < 4 || categoryNames.contains(intent)) {
+            intent = result.summary
+                .split(Regex("[。！？；\n]"))
+                .firstOrNull { it.isNotBlank() }
+                ?.take(24) ?: "通话内容"
+        }
+
+        val summaryText = result.summary.trim()
+        val outline = LinkedHashSet<String>()
+        for (item in result.outline) {
+            val trimmed = item.trim().trimStart('•', '-', '*').trim()
+            if (trimmed.length < 2) continue
+            if (categoryNames.contains(trimmed)) continue
+            // 去掉「照抄摘要」和「摘要的碎片」
+            if (summaryText.isNotEmpty() && (trimmed == summaryText || summaryText.contains(trimmed))) continue
+            if (outline.any { it.contains(trimmed) || trimmed.contains(it) }) continue
+            outline.add(trimmed)
+        }
+        // 小模型经常只给 1 条，用转写句子补齐到 3 条
+        if (outline.size < 3) {
+            transcript.split(Regex("[。！？；\n]"))
+                .map { it.trim().trimStart('•', '-', '*') }
+                .filter { it.length >= 6 && it != summaryText && !summaryText.contains(it) }
+                .forEach { if (outline.size < 4) outline.add(it) }
+        }
+
+        val finalCategory = if (categoryNames.contains(result.category)) result.category else "其他"
+
+        return result.copy(intent = intent, category = finalCategory, outline = outline.toList().take(6))
     }
 
     private fun normalizeCategory(raw: String): String {

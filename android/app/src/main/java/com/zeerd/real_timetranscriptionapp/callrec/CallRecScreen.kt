@@ -65,6 +65,10 @@ fun CallRecScreen(
     var filter by remember { mutableStateOf("全部") }
     var menuOpen by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    // 选择模式：用户自己挑要分析哪几条，不做「全部/前 N 条」的自动批处理
+    var selectionMode by remember { mutableStateOf(false) }
+    val selectedIds = remember { mutableStateListOf<String>() }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         CallRecController.refreshPermission()
@@ -94,6 +98,15 @@ fun CallRecScreen(
             TopAppBar(
                 title = { Text("通话录音分析") },
                 actions = {
+                    IconButton(onClick = {
+                        selectionMode = !selectionMode
+                        if (!selectionMode) selectedIds.clear()
+                    }) {
+                        Icon(
+                            if (selectionMode) Icons.Default.Close else Icons.Default.CheckCircle,
+                            contentDescription = if (selectionMode) "退出选择" else "选择录音"
+                        )
+                    }
                     IconButton(onClick = { onOpenRealtime() }) {
                         Icon(Icons.Default.Mic, contentDescription = "实时转写")
                     }
@@ -113,22 +126,6 @@ fun CallRecScreen(
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("分析最近 30 条未分析") },
-                                enabled = pending.isNotEmpty() && !running,
-                                onClick = {
-                                    menuOpen = false
-                                    CallRecController.analyzeList(pending.take(30))
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("分析全部未分析（${pending.size}）") },
-                                enabled = pending.isNotEmpty() && !running,
-                                onClick = {
-                                    menuOpen = false
-                                    CallRecController.analyzeList(pending)
-                                }
-                            )
-                            DropdownMenuItem(
                                 text = { Text("取消分析") },
                                 enabled = running,
                                 onClick = {
@@ -140,6 +137,37 @@ fun CallRecScreen(
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (selectionMode) {
+                Surface(tonalElevation = 3.dp) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("已选 ${selectedIds.size} 条", style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            selectionMode = false
+                            selectedIds.clear()
+                        }) { Text("取消") }
+                        TextButton(
+                            enabled = selectedIds.isNotEmpty() && !running,
+                            onClick = { confirmDelete = true }
+                        ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            enabled = selectedIds.isNotEmpty() && !running,
+                            onClick = {
+                                val targets = records.filter { it.fileName in selectedIds }
+                                selectionMode = false
+                                selectedIds.clear()
+                                CallRecController.analyzeList(targets)
+                            }
+                        ) { Text("分析选中") }
+                    }
+                }
+            }
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -232,12 +260,47 @@ fun CallRecScreen(
             } else {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(filtered, key = { it.fileName }) { record ->
-                        CallRow(record) { onOpenDetail(record.fileName) }
+                        CallRow(
+                            record = record,
+                            selectionMode = selectionMode,
+                            selected = selectedIds.contains(record.fileName),
+                            onClick = {
+                                if (selectionMode) {
+                                    if (!selectedIds.remove(record.fileName)) selectedIds.add(record.fileName)
+                                } else {
+                                    onOpenDetail(record.fileName)
+                                }
+                            }
+                        )
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     }
                 }
             }
         }
+    }
+
+    if (confirmDelete) {
+        val count = selectedIds.size
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除录音") },
+            text = { Text("将删除选中的 $count 条通话录音文件（含已生成的分析结果），文件从手机中永久删除，无法恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    val targets = records.filter { it.fileName in selectedIds }
+                    scope.launch {
+                        val (ok, failed) = CallRecController.deleteRecords(targets)
+                        exportMessage = if (failed == 0) "已删除 $ok 条录音" else "已删除 $ok 条，失败 $failed 条"
+                        selectedIds.clear()
+                        selectionMode = false
+                    }
+                }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
     }
 
     exportMessage?.let { msg ->
@@ -296,11 +359,20 @@ private fun PermissionCard() {
 }
 
 @Composable
-private fun CallRow(record: CallRecord, onClick: () -> Unit) {
+private fun CallRow(
+    record: CallRecord,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (selectionMode) {
+            Checkbox(checked = selected, onCheckedChange = { onClick() })
+            Spacer(Modifier.width(8.dp))
+        }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(record.displayTitle, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)

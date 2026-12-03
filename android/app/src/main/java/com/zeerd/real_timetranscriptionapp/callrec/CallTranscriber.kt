@@ -80,7 +80,7 @@ class CallTranscriber(
                 while (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
                 if (prob > SPEECH_THRESHOLD) {
                     inSpeech = true
-                    pending.addAll(preRoll.flatten())
+                    preRoll.forEach { f -> f.forEach { pending.add(it) } }
                     preRoll.clear()
                     silenceRun = 0
                 }
