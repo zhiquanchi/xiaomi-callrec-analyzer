@@ -1,0 +1,56 @@
+# 通话录音分析（Android）
+
+在手机上离线分析系统录音机产生的通话录音：**VAD 切段 → 本地 ASR 转写 → 本地 LLM 出意图/大纲**，不上传云端。
+
+## 来源
+
+基于开源项目 [zeerd/Real-timeTranscription](https://github.com/zeerd/Real-timeTranscription)（MIT）改造，
+保留其 VAD / sherpa-onnx ASR / LiteRT-LM 推理链路与模型管理，新增「通话录音文件批量分析」能力。
+
+新增代码集中在 `app/src/main/java/com/zeerd/real_timetranscriptionapp/callrec/`：
+
+| 文件 | 作用 |
+|---|---|
+| `CallRecord.kt` | 通话录音与分析结果的数据模型 |
+| `CallRecordScanner.kt` | 扫描 `MIUI/sound_recorder/call_rec`，解析「联系人(号码)_时间.mp3」 |
+| `AudioFileDecoder.kt` | MediaCodec 流式解码 mp3 → 16kHz 单声道 float PCM（边解码边重采样，避免 OOM） |
+| `CallTranscriber.kt` | 512 采样一帧喂 Silero VAD，切段后逐段 ASR |
+| `CallAnalyzer.kt` | 组装提示词调用本地 LLM，解析 JSON；LLM 不可用时用关键词规则兜底 |
+| `CallRecordStore.kt` | 分析结果持久化到应用私有目录 |
+| `CallRecController.kt` | 扫描 / 批量分析队列 / 进度 / CSV 导出 |
+| `CallRecScreen.kt` | 列表页、详情页、权限引导 |
+
+同时对上游 `LocalLlmManager` 增加了通用的 `analyzeCall(systemPrompt, prompt)` 入口。
+
+## 权限
+
+通话录音目录属主是 MediaProvider，普通应用要用 **「所有文件访问」**（`MANAGE_EXTERNAL_STORAGE`）
+才能用 File API 直读。首次进入会引导跳转系统授权页；也可用 adb 授权：
+
+```bash
+adb shell appops set com.zeerd.callrecai MANAGE_EXTERNAL_STORAGE allow
+```
+
+## 模型（不随 APK 打包）
+
+| 模型 | 用途 | 大小 | 来源 |
+|---|---|---|---|
+| SenseVoice Small int8 | 中文语音识别 | ~230 MB | sherpa-onnx asr-models |
+| MiniCPM5-1B (LiteRT) | 意图/大纲 | ~1.0 GB | litert-community/MiniCPM5-1B |
+| silero_vad.onnx | 语音活动检测 | ~2 MB | 已打包在 assets |
+
+可在应用「设置」页下载，或把模型推到应用私有目录：
+
+```bash
+adb push <模型> /sdcard/Download/
+adb shell run-as com.zeerd.callrecai cp /sdcard/Download/<模型> files/models/<模型目录>/
+```
+
+## 构建
+
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17
+export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```

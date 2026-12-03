@@ -1,0 +1,263 @@
+package com.zeerd.real_timetranscriptionapp.callrec
+
+import android.content.ContentValues
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
+import com.zeerd.real_timetranscriptionapp.LocalLlmManager
+import com.zeerd.real_timetranscriptionapp.ModelManager
+import com.zeerd.real_timetranscriptionapp.SileroVadWrapper
+import com.zeerd.real_timetranscriptionapp.WhisperWrapper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 通话录音分析模块的单一状态源（不引入 ViewModel 依赖，跟随现有
+ * TranscriptionState 的单例风格，Activity/Service 都能共享）。
+ */
+object CallRecController {
+    private const val TAG = "CallRecController"
+
+    private lateinit var appContext: Context
+    private lateinit var modelManager: ModelManager
+    private lateinit var store: CallRecordStore
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _records = MutableStateFlow<List<CallRecord>>(emptyList())
+    val records = _records.asStateFlow()
+
+    private val _loading = MutableStateFlow(false)
+    val loading = _loading.asStateFlow()
+
+    private val _hasPermission = MutableStateFlow(false)
+    val hasPermission = _hasPermission.asStateFlow()
+
+    private val _scanMessage = MutableStateFlow<String?>(null)
+    val scanMessage = _scanMessage.asStateFlow()
+
+    private val _dirPath = MutableStateFlow("")
+    val dirPath = _dirPath.asStateFlow()
+
+    // 批量分析进度
+    private val _running = MutableStateFlow(false)
+    val running = _running.asStateFlow()
+    private val _progressText = MutableStateFlow<String?>(null)
+    val progressText = _progressText.asStateFlow()
+    private val _progressFraction = MutableStateFlow(0f)
+    val progressFraction = _progressFraction.asStateFlow()
+
+    private var job: Job? = null
+    private var vad: SileroVadWrapper? = null
+    private var asr: WhisperWrapper? = null
+    private var llm: LocalLlmManager? = null
+    private var analyzer: CallAnalyzer? = null
+
+    fun init(context: Context, models: ModelManager) {
+        appContext = context.applicationContext
+        modelManager = models
+        store = CallRecordStore(appContext)
+        _hasPermission.value = CallRecordScanner.hasAllFilesAccess(appContext)
+    }
+
+    fun refreshPermission() {
+        _hasPermission.value = CallRecordScanner.hasAllFilesAccess(appContext)
+    }
+
+    /** 扫描录音目录；已分析过的结果从本地缓存合并回来。 */
+    fun refresh(limit: Int = Int.MAX_VALUE) {
+        if (_loading.value) return
+        _loading.value = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                CallRecordScanner(appContext).scan(durationReader = true, limit = limit)
+            }
+            _dirPath.value = result.dir?.absolutePath ?: CallRecordScanner.RELATIVE_DIR
+            _scanMessage.value = result.error
+            _hasPermission.value = CallRecordScanner.hasAllFilesAccess(appContext)
+            _records.value = result.records.map { record ->
+                val saved = store.get(record.fileName)
+                if (saved != null) record.copy(checkState = AnalysisState.DONE, result = saved) else record
+            }
+            _loading.value = false
+        }
+    }
+
+    private fun ensureAnalyzer(): CallAnalyzer? {
+        analyzer?.let { return it }
+        val asrModelId = modelManager.getSelectedModelId()
+        if (asrModelId.isEmpty()) {
+            _scanMessage.value = "没有可用的语音识别模型，请到设置页下载（推荐 SenseVoice Small）"
+            return null
+        }
+        val llmModelId = modelManager.getSelectedLlmModelId()
+        val llmReady = llmModelId.isNotEmpty() && modelManager.isModelReady(llmModelId)
+
+        val newVad = SileroVadWrapper(appContext)
+        val newAsr = WhisperWrapper(appContext, asrModelId, modelManager.getModelDir(asrModelId))
+        val newLlm = if (llmReady) {
+            LocalLlmManager(appContext, modelManager.getModelDir(llmModelId))
+        } else {
+            Log.w(TAG, "LLM 模型不可用（$llmModelId），将使用规则分析")
+            null
+        }
+        val invoker = newLlm?.let { manager ->
+            CallAnalyzer.LlmInvoker { system, prompt -> manager.analyzeCall(system, prompt) }
+        }
+        vad = newVad
+        asr = newAsr
+        llm = newLlm
+        analyzer = CallAnalyzer(CallTranscriber(newVad, newAsr), invoker)
+        return analyzer
+    }
+
+    /** 分析单条 */
+    fun analyzeOne(record: CallRecord) = analyzeList(listOf(record))
+
+    /** 批量分析（顺序执行，避免同时跑多个 ASR/LLM 实例把内存打爆） */
+    fun analyzeList(targets: List<CallRecord>) {
+        if (_running.value || targets.isEmpty()) return
+        _running.value = true
+        job = scope.launch {
+            try {
+                val engine = ensureAnalyzer() ?: return@launch
+                var done = 0
+                for (record in targets) {
+                    if (!isActive) break
+                    updateRecord(record.fileName) { it.copy(checkState = AnalysisState.RUNNING, errorMessage = null) }
+                    _progressText.value = "(${done + 1}/${targets.size}) ${record.displayTitle}"
+                    val result = runCatching {
+                        engine.analyze(record) { p ->
+                            _progressText.value = "(${done + 1}/${targets.size}) ${record.displayTitle} · ${p.stage}"
+                            _progressFraction.value = (done + p.fraction) / targets.size
+                        }
+                    }
+                    result.onSuccess { analysis ->
+                        store.put(record.fileName, analysis)
+                        updateRecord(record.fileName) {
+                            it.copy(checkState = AnalysisState.DONE, result = analysis)
+                        }
+                    }.onFailure { e ->
+                        Log.e(TAG, "分析失败 ${record.fileName}", e)
+                        updateRecord(record.fileName) {
+                            it.copy(checkState = AnalysisState.FAILED, errorMessage = e.message ?: "未知错误")
+                        }
+                    }
+                    done++
+                    _progressFraction.value = done.toFloat() / targets.size
+                }
+            } finally {
+                _progressText.value = null
+                _progressFraction.value = 0f
+                _running.value = false
+                releaseEngines()
+            }
+        }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+        _running.value = false
+        _progressText.value = null
+    }
+
+    private fun releaseEngines() {
+        runCatching { asr?.close() }
+        runCatching { llm?.release() }
+        asr = null
+        llm = null
+        vad = null
+        analyzer = null
+    }
+
+    private fun updateRecord(fileName: String, transform: (CallRecord) -> CallRecord) {
+        _records.value = _records.value.map { if (it.fileName == fileName) transform(it) else it }
+    }
+
+    fun resultOf(fileName: String): CallAnalysisResult? =
+        _records.value.firstOrNull { it.fileName == fileName }?.result ?: store.get(fileName)
+
+    fun deleteResult(fileName: String) {
+        store.remove(fileName)
+        updateRecord(fileName) { it.copy(checkState = AnalysisState.NONE, result = null) }
+    }
+
+    /** 导出全部已分析结果为 CSV，写到系统「下载」目录。返回写入的文件名。 */
+    suspend fun exportCsv(): String? = withContext(Dispatchers.IO) {
+        val analyzed = _records.value.filter { it.result != null }
+        if (analyzed.isEmpty()) return@withContext null
+        val sb = StringBuilder()
+        sb.appendLine("联系人,号码,通话时间,时长秒,分类,意图,摘要,大纲,待办,情感,紧急度,来源,转写长度")
+        val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+        for (r in analyzed) {
+            val a = r.result!!
+            sb.append(csv(r.displayTitle)).append(',')
+                .append(csv(r.phoneNumber)).append(',')
+                .append(csv(timeFmt.format(Date(r.startTimeMs)))).append(',')
+                .append(r.durationMs / 1000).append(',')
+                .append(csv(a.category)).append(',')
+                .append(csv(a.intent)).append(',')
+                .append(csv(a.summary)).append(',')
+                .append(csv(a.outline.joinToString("；"))).append(',')
+                .append(csv(a.actionItems.joinToString("；"))).append(',')
+                .append(csv(a.sentiment)).append(',')
+                .append(csv(a.urgency)).append(',')
+                .append(csv(a.source)).append(',')
+                .append(a.transcript.length).appendLine()
+        }
+        val name = "通话录音分析_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.CHINA).format(Date())}.csv"
+        writeToDownloads(name, "text/csv", sb.toString().toByteArray())
+        name
+    }
+
+    private fun csv(value: String): String =
+        "\"" + value.replace("\"", "\"\"").replace("\n", " ") + "\""
+
+    private fun writeToDownloads(name: String, mime: String, bytes: ByteArray): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                }
+                val uri = appContext.contentResolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+                ) ?: return false
+                appContext.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+            } else {
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                File(dir, name).writeBytes(bytes)
+            }
+            true
+        }.getOrElse { e ->
+            Log.e(TAG, "导出失败: ${e.message}", e)
+            false
+        }
+    }
+
+    fun fillDuration(record: CallRecord) {
+        if (record.durationMs > 0) return
+        val retriever = MediaMetadataRetriever()
+        val duration = runCatching {
+            retriever.setDataSource(record.filePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        }.getOrDefault(0L)
+        runCatching { retriever.release() }
+        updateRecord(record.fileName) { it.copy(durationMs = duration) }
+    }
+}
