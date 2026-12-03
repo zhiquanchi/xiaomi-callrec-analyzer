@@ -271,7 +271,8 @@ fun CallRecScreen(
                             listState = listState,
                             keyForIndex = { filtered.getOrNull(it)?.fileName },
                             activation = listOf(
-                                SwipeSelectActivation.LongPress(`when` = ActivationWhen.Idle),
+                                // Idle 和选择模式下都支持「长按后拖动」连选
+                                SwipeSelectActivation.LongPress(`when` = ActivationWhen.Always),
                                 SwipeSelectActivation.Pan()
                             )
                         )
