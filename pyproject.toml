@@ -1,0 +1,14 @@
+[project]
+name = "xiaomi-callrec-analysis"
+version = "0.1.0"
+description = "小米通话录音：adb 采集 + 本地模型（MiniCPM-o / Whisper）意图与大纲分析"
+requires-python = ">=3.11"
+dependencies = [
+    "mlx-vlm>=0.4",
+    "mlx-whisper>=0.4",
+    "mlx-lm>=0.28",
+    "huggingface-hub>=0.34",
+    "pandas>=2.2",
+    "tqdm>=4.66",
+    "soundfile>=0.12",
+]
