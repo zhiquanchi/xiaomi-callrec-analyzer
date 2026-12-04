@@ -20,24 +20,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -56,7 +57,6 @@ import java.util.Locale
 
 private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
 
-// 分类配色：同一分类在列表/详情里颜色一致
 private fun categoryColor(category: String): Color = when (category) {
     "快递物流" -> Color(0xFF2F7CF6)
     "外卖生鲜" -> Color(0xFFFF7A45)
@@ -87,16 +87,18 @@ fun CallRecScreen(
     val running by CallRecController.running.collectAsState()
     val progressText by CallRecController.progressText.collectAsState()
     val progressFraction by CallRecController.progressFraction.collectAsState()
-    val dirPath by CallRecController.dirPath.collectAsState()
     val scanMessage by CallRecController.scanMessage.collectAsState()
 
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("全部") }
-    var menuOpen by remember { mutableStateOf(false) }
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     val selection = rememberSwipeSelectState<String>()
     val listState = rememberLazyListState()
     var confirmDelete by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
         CallRecController.refreshPermission()
@@ -125,16 +127,10 @@ fun CallRecScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = {
                     Column {
-                        Text(
-                            "通话录音",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text("通话录音", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
                             "本地模型 · 离线分析",
                             style = MaterialTheme.typography.labelSmall,
@@ -142,44 +138,27 @@ fun CallRecScreen(
                         )
                     }
                 },
+                // 顶部只留次要操作，主要操作统一下沉到底部拇指区
                 actions = {
-                    IconButton(onClick = {
-                        if (selection.isSelectionMode) {
-                            selection.clear()
-                            selection.selectionMode = false
-                        } else {
-                            selection.selectionMode = true
-                        }
-                    }) {
-                        Icon(
-                            if (selection.isSelectionMode) Icons.Default.Close else Icons.Default.CheckCircle,
-                            contentDescription = if (selection.isSelectionMode) "退出选择" else "选择录音",
-                            tint = if (selection.isSelectionMode) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    IconButton(onClick = onOpenRealtime) {
-                        Icon(Icons.Default.Mic, contentDescription = "实时转写", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
                     IconButton(onClick = {
                         scope.launch {
                             exportMessage = CallRecController.exportCsv()
                                 ?.let { "已导出到下载目录：$it" } ?: "还没有可导出的分析结果"
                         }
                     }) {
-                        Icon(Icons.Default.FileDownload, contentDescription = "导出 CSV", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(Icons.Default.FileDownload, "导出 CSV", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "更多", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Default.Settings, "更多", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                leadingIcon = { Icon(Icons.Default.Refresh, null) },
-                                text = { Text("重新扫描录音") },
+                                leadingIcon = { Icon(Icons.Default.CheckCircle, null) },
+                                text = { Text("进入多选") },
                                 onClick = {
                                     menuOpen = false
-                                    CallRecController.refresh()
+                                    selection.selectionMode = true
                                 }
                             )
                             DropdownMenuItem(
@@ -198,27 +177,45 @@ fun CallRecScreen(
         },
         bottomBar = {
             if (selection.isSelectionMode) {
-                Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("已选 ${selection.count} 条", fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = {
-                            selection.clear()
-                            selection.selectionMode = false
-                        }) { Text("取消") }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            enabled = selection.count > 0 && !running,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                            onClick = { confirmDelete = true }
-                        ) { Text("删除") }
-                    }
+                SelectionActionBar(
+                    count = selection.count,
+                    running = running,
+                    onCancel = {
+                        selection.clear()
+                        selection.selectionMode = false
+                    },
+                    onDelete = { confirmDelete = true }
+                )
+            } else {
+                // 主要操作全部放在底部拇指可达区（Material 建议 ≥48dp 触控区，3~5 个入口）
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+                    NavigationBarItem(
+                        selected = searchOpen,
+                        onClick = {
+                            searchOpen = !searchOpen
+                            if (!searchOpen) query = ""
+                        },
+                        icon = { Icon(Icons.Default.Search, null) },
+                        label = { Text("搜索") }
+                    )
+                    NavigationBarItem(
+                        selected = filterOpen || filter != "全部",
+                        onClick = { filterOpen = true },
+                        icon = { Icon(Icons.Default.FilterList, null) },
+                        label = { Text("筛选") }
+                    )
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = { selection.selectionMode = true },
+                        icon = { Icon(Icons.Default.CheckCircle, null) },
+                        label = { Text("选择") }
+                    )
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = onOpenRealtime,
+                        icon = { Icon(Icons.Default.Mic, null) },
+                        label = { Text("转写") }
+                    )
                 }
             }
         }
@@ -229,7 +226,7 @@ fun CallRecScreen(
             StatsCard(
                 total = records.size,
                 analyzed = analyzedCount,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
 
             if (running || progressText != null) {
@@ -240,13 +237,18 @@ fun CallRecScreen(
                 )
             }
 
-            SearchBar(query) { query = it }
+            if (searchOpen) {
+                SearchField(
+                    value = query,
+                    onChange = { query = it },
+                    focusRequester = searchFocus
+                )
+                LaunchedEffect(Unit) { runCatching { searchFocus.requestFocus() } }
+            }
 
-            FilterRow(
-                selected = filter,
-                categories = records.mapNotNull { it.result?.category }.distinct(),
-                onSelect = { filter = it }
-            )
+            if (filter != "全部") {
+                ActiveFilterRow(filter) { filter = "全部" }
+            }
 
             if (scanMessage != null) {
                 Text(
@@ -262,7 +264,7 @@ fun CallRecScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -293,13 +295,23 @@ fun CallRecScreen(
         }
     }
 
+    if (filterOpen) {
+        FilterSheet(
+            current = filter,
+            categories = records.mapNotNull { it.result?.category }.distinct(),
+            onDismiss = { filterOpen = false },
+            onSelect = {
+                filter = it
+                filterOpen = false
+            }
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除录音") },
-            text = {
-                Text("将删除选中的 ${selection.count} 条通话录音文件（含已生成的分析结果），文件从手机中永久删除，无法恢复。")
-            },
+            text = { Text("将删除选中的 ${selection.count} 条通话录音文件（含已生成的分析结果），文件从手机中永久删除，无法恢复。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
@@ -327,6 +339,107 @@ fun CallRecScreen(
     }
 }
 
+/* ---------------- 底部操作区 ---------------- */
+
+@Composable
+private fun SelectionActionBar(
+    count: Int,
+    running: Boolean,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("已选 $count 条", fontWeight = FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onCancel) { Text("取消") }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                enabled = count > 0 && !running,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                onClick = onDelete
+            ) {
+                Icon(Icons.Default.Delete, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("删除")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterSheet(
+    current: String,
+    categories: List<String>,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Text("筛选", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            Text("分析状态", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("全部", "未分析", "已分析").forEach { label ->
+                    SelectablePill(label, current == label) { onSelect(label) }
+                }
+            }
+            if (categories.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text("通话分类", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    categories.forEach { label ->
+                        SelectablePill(label, current == label, dotColor = categoryColor(label)) { onSelect(label) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectablePill(
+    label: String,
+    active: Boolean,
+    dotColor: Color? = null,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        onClick = onClick
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (dotColor != null) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(if (active) Color.White else dotColor))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                fontSize = 13.sp,
+                color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+    }
+}
+
 /* ---------------- 列表页组件 ---------------- */
 
 @Composable
@@ -343,36 +456,19 @@ private fun StatsCard(total: Int, analyzed: Int, modifier: Modifier = Modifier) 
             Modifier
                 .fillMaxWidth()
                 .background(Brush.linearGradient(listOf(primary, secondary)))
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        "$total",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Text(
-                        "条通话录音",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
+                    Text("$total", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("条通话录音", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        "已分析 $analyzed",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White
-                    )
-                    Text(
-                        "未分析 ${(total - analyzed).coerceAtLeast(0)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
+                    Text("已分析 $analyzed", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                    Text("未分析 ${(total - analyzed).coerceAtLeast(0)}", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 progress = { if (total == 0) 0f else analyzed.toFloat() / total },
                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
@@ -408,13 +504,14 @@ private fun ProgressCard(text: String, fraction: Float, modifier: Modifier = Mod
 }
 
 @Composable
-private fun SearchBar(value: String, onChange: (String) -> Unit) {
+private fun SearchField(value: String, onChange: (String) -> Unit, focusRequester: FocusRequester) {
     TextField(
         value = value,
         onValueChange = onChange,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .focusRequester(focusRequester),
         placeholder = { Text("搜索联系人或转写内容", fontSize = 14.sp) },
         leadingIcon = { Icon(Icons.Default.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
         singleLine = true,
@@ -429,45 +526,20 @@ private fun SearchBar(value: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun FilterRow(selected: String, categories: List<String>, onSelect: (String) -> Unit) {
-    val chips = buildList {
-        add("全部"); add("未分析"); add("已分析")
-        categories.forEach { add(it) }
-    }
+private fun ActiveFilterRow(filter: String, onClear: () -> Unit) {
     Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        chips.forEach { label ->
-            val active = selected == label
-            Surface(
-                shape = CircleShape,
-                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                onClick = { onSelect(label) }
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!active && label !in listOf("全部", "未分析", "已分析")) {
-                        Box(
-                            Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(categoryColor(label))
-                        )
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(
-                        label,
-                        fontSize = 12.sp,
-                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                    )
-                }
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            onClick = onClear
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(filter, fontSize = 12.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Default.Close, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
             }
         }
     }
@@ -486,17 +558,19 @@ private fun CallCard(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surface
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 0.dp else 1.dp)
     ) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 76.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (selectionMode) {
-                Checkbox(checked = selected, onCheckedChange = { onClick() })
+                Checkbox(checked = selected, onCheckedChange = { onClick() }, modifier = Modifier.size(40.dp))
                 Spacer(Modifier.width(6.dp))
             }
             Avatar(record.displayTitle, accent)
@@ -533,27 +607,25 @@ private fun CallCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 val intent = record.result?.intent
-                if (intent != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        intent,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else if (record.checkState == AnalysisState.RUNNING) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("正在分析…", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
-                } else if (record.checkState == AnalysisState.FAILED) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        record.errorMessage ?: "分析失败",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                when {
+                    intent != null -> {
+                        Spacer(Modifier.height(4.dp))
+                        Text(intent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    record.checkState == AnalysisState.RUNNING -> {
+                        Spacer(Modifier.height(4.dp))
+                        Text("正在分析…", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    record.checkState == AnalysisState.FAILED -> {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            record.errorMessage ?: "分析失败",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
             Spacer(Modifier.width(8.dp))
@@ -565,9 +637,9 @@ private fun CallCard(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.primary
                     ),
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Default.AutoAwesome, "分析这一条", Modifier.size(18.dp))
+                    Icon(Icons.Default.AutoAwesome, "分析这一条", Modifier.size(20.dp))
                 }
             } else {
                 Icon(
@@ -649,8 +721,7 @@ private fun PermissionCard() {
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "通话录音在 /storage/emulated/0/MIUI/sound_recorder/call_rec/ ，" +
-                    "Android 11+ 需要该权限才能直接读取。",
+                "通话录音在 /storage/emulated/0/MIUI/sound_recorder/call_rec/ ，Android 11+ 需要该权限才能直接读取。",
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.height(10.dp))
@@ -702,43 +773,72 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
         }
     }
 
+    fun togglePlay() {
+        if (playing) {
+            runCatching { player.stop() }
+            playing = false
+        } else {
+            runCatching {
+                player.reset()
+                player.setDataSource(record.filePath)
+                player.prepare()
+                player.start()
+                player.setOnCompletionListener { playing = false }
+                playing = true
+            }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = { Text(record.displayTitle, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回") }
-                },
-                actions = {
-                    FilledIconButton(
-                        onClick = {
-                            if (playing) {
-                                runCatching { player.stop() }
-                                playing = false
-                            } else {
-                                runCatching {
-                                    player.reset()
-                                    player.setDataSource(record.filePath)
-                                    player.prepare()
-                                    player.start()
-                                    player.setOnCompletionListener { playing = false }
-                                    playing = true
-                                }
-                            }
-                        },
-                        modifier = Modifier.size(38.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        )
-                    ) {
-                        Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, "播放", Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回") } }
             )
+        },
+        // 详情页的主要操作同样下沉到底部，单手可达
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = { togglePlay() },
+                        modifier = Modifier.weight(1.2f).height(48.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (playing) "停止" else "播放")
+                    }
+                    OutlinedButton(
+                        onClick = { CallRecController.analyzeOne(record) },
+                        enabled = !running,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (record.result != null) "重新分析" else "分析")
+                    }
+                    FilledIconButton(
+                        onClick = { confirmDelete = true },
+                        enabled = !running,
+                        modifier = Modifier.size(48.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.error
+                        )
+                    ) { Icon(Icons.Default.Delete, "删除录音") }
+                }
+            }
         }
     ) { padding ->
         val result = record.result
@@ -750,35 +850,24 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 4.dp)
         ) {
             HeaderCard(record)
-
             Spacer(Modifier.height(12.dp))
 
             when {
-                record.checkState == AnalysisState.RUNNING -> {
-                    InfoCard {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Text("正在分析…")
-                        }
+                record.checkState == AnalysisState.RUNNING -> InfoCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("正在分析…")
                     }
                 }
-                result == null -> {
-                    InfoCard {
-                        Text("还没有分析这条录音", fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "点击下方按钮，用本地模型转写并生成意图与大纲。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = { CallRecController.analyzeOne(record) }, enabled = !running) {
-                            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("开始分析")
-                        }
-                    }
+                result == null -> InfoCard {
+                    Text("还没有分析这条录音", fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "点底部「分析」用本地模型转写并生成意图与大纲。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 else -> {
                     IntentCard(result)
@@ -817,12 +906,7 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 result.actionItems.forEach { item ->
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            Icons.Default.CheckCircle,
-                                            null,
-                                            Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.secondary
-                                        )
+                                        Icon(Icons.Default.CheckCircle, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                                         Spacer(Modifier.width(8.dp))
                                         Text(item, style = MaterialTheme.typography.bodyMedium)
                                     }
@@ -835,8 +919,7 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                         SelectionContainer {
                             Text(
                                 result.transcript.ifBlank { "（没有识别到语音）" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.bodyMedium
                             )
                         }
                         Spacer(Modifier.height(8.dp))
@@ -847,20 +930,6 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                         )
                     }
                     Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { CallRecController.analyzeOne(record) },
-                            enabled = !running,
-                            modifier = Modifier.weight(1f)
-                        ) { Text("重新分析") }
-                        OutlinedButton(
-                            onClick = { confirmDelete = true },
-                            enabled = !running,
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) { Text("删除录音") }
-                    }
-                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
@@ -887,9 +956,7 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                     }
                 }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
-            }
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } }
         )
     }
 }
@@ -909,11 +976,7 @@ private fun HeaderCard(record: CallRecord) {
             Column(Modifier.weight(1f)) {
                 Text(record.displayTitle, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 if (record.phoneNumber.isNotBlank()) {
-                    Text(
-                        record.phoneNumber,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text(record.phoneNumber, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -944,12 +1007,7 @@ private fun IntentCard(result: CallAnalysisResult) {
         ) {
             Text("通话意图", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f))
             Spacer(Modifier.height(4.dp))
-            Text(
-                result.intent,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
+            Text(result.intent, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White)
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill(result.sentiment, Color.White)
@@ -993,12 +1051,7 @@ private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Un
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             content()
         }
