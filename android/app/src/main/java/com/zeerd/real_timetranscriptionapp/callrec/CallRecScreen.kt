@@ -633,7 +633,8 @@ private fun CallCard(
                     }
                     record.checkState == AnalysisState.RUNNING -> {
                         Spacer(Modifier.height(4.dp))
-                        val partial = record.partialTranscript.replace("\n", " ").takeLast(40)
+                        val partial = record.partialIntent.takeIf { it.isNotBlank() }
+                            ?: record.partialTranscript.replace("\n", " ").takeLast(40)
                         Text(
                             if (partial.isBlank()) "正在转写…" else "转写中：$partial",
                             fontSize = 12.sp,
@@ -911,6 +912,20 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (record.partialIntent.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    "初步判断：${record.partialIntent}",
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
                     }
                 }
                 result == null -> InfoCard {

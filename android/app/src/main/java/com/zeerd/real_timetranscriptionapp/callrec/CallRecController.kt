@@ -67,6 +67,9 @@ object CallRecController {
     val progressFraction = _progressFraction.asStateFlow()
 
     private var job: Job? = null
+    private var quickJob: Job? = null
+    private var lastQuickAt = 0L
+    private var lastQuickLen = 0
     // 引擎闲置释放：分析结束后不立刻卸载，2 分钟内再次分析可直接复用，超时再真正 close
     private var idleReleaseJob: Job? = null
     private var vad: SileroVadWrapper? = null
@@ -211,10 +214,20 @@ object CallRecController {
         val invoker = mnnInvoker ?: newLlm?.let { manager ->
             CallAnalyzer.LlmInvoker { system, prompt -> manager.analyzeCall(system, prompt) }
         }
+        // 边转写边判意图用的轻量调用器（输出限制几十个 token，避免拖慢 ASR）
+        val quickInvoker = when {
+            mnnLlm != null -> CallAnalyzer.LlmInvoker { system, prompt ->
+                mnnLlm?.generate(system, prompt, maxTokens = 48) ?: ""
+            }
+            newLlm != null -> CallAnalyzer.LlmInvoker { system, prompt ->
+                newLlm.analyzeCall(system, prompt, maxOutputTokens = 48)
+            }
+            else -> null
+        }
         vad = newVad
         asr = newAsr
         llm = newLlm
-        analyzer = CallAnalyzer(CallTranscriber(newVad, newAsr), invoker, intentCatalog)
+        analyzer = CallAnalyzer(CallTranscriber(newVad, newAsr), invoker, intentCatalog, quickInvoker)
         return analyzer
     }
 
@@ -232,7 +245,16 @@ object CallRecController {
                 var done = 0
                 for (record in targets) {
                     if (!isActive) break
-                    updateRecord(record.fileName) { it.copy(checkState = AnalysisState.RUNNING, errorMessage = null) }
+                    updateRecord(record.fileName) {
+                        it.copy(
+                            checkState = AnalysisState.RUNNING,
+                            errorMessage = null,
+                            partialTranscript = "",
+                            partialIntent = ""
+                        )
+                    }
+                    lastQuickAt = 0L
+                    lastQuickLen = 0
                     _progressText.value = "(${done + 1}/${targets.size}) ${record.displayTitle}"
                     val result = runCatching {
                         engine.analyze(
@@ -243,12 +265,30 @@ object CallRecController {
                             },
                             onPartialTranscript = { text ->
                                 updateRecord(record.fileName) { it.copy(partialTranscript = text) }
+                                // 每 +60 字且距上次 ≥1.2s 才猜一次意图，避免和 ASR 抢 CPU
+                                val now = System.currentTimeMillis()
+                                if (text.length - lastQuickLen >= 60 &&
+                                    now - lastQuickAt >= 1200 &&
+                                    quickJob?.isActive != true
+                                ) {
+                                    lastQuickAt = now
+                                    lastQuickLen = text.length
+                                    quickJob = scope.launch {
+                                        val guess = runCatching { engine.quickIntent(text) }.getOrNull()
+                                        if (guess != null) {
+                                            updateRecord(record.fileName) { it.copy(partialIntent = guess) }
+                                        }
+                                    }
+                                }
                             }
                         )
                     }
+                    quickJob?.cancel()
                     if (!isActive) {
                         // 用户中途删除/取消：不要落结果
-                        updateRecord(record.fileName) { it.copy(partialTranscript = "") }
+                        updateRecord(record.fileName) {
+                            it.copy(partialTranscript = "", partialIntent = "")
+                        }
                         break
                     }
                     result.onSuccess { analysis ->
@@ -257,7 +297,8 @@ object CallRecController {
                             it.copy(
                                 checkState = AnalysisState.DONE,
                                 result = analysis,
-                                partialTranscript = ""
+                                partialTranscript = "",
+                                partialIntent = ""
                             )
                         }
                     }.onFailure { e ->

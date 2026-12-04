@@ -16,7 +16,9 @@ import java.io.File
 class CallAnalyzer(
     private val transcriber: CallTranscriber,
     private val llmInvoker: LlmInvoker?,
-    private val intentCatalog: IntentCatalog? = null
+    private val intentCatalog: IntentCatalog? = null,
+    // 轻量「边转写边判意图」用的调用器（输出很短，独立于最终分析）
+    private val quickInvoker: LlmInvoker? = null
 ) {
 
     /** 抽象一下，便于在没有 LLM 模型时传 null，也便于单元测试。 */
@@ -91,6 +93,27 @@ class CallAnalyzer(
      * 之前放了一条快递示例，1B 模型会把示例整段照抄（阿里云回访被识别成"通知快递已放到驿站"）。
      * 意图由模型自主判断，措辞可复用下面 user prompt 里的「已知意图表」。
      */
+    /** 用部分转写快速猜一个意图，给用户「边听边看」的即时反馈。 */
+    suspend fun quickIntent(partialTranscript: String): String? {
+        val inv = quickInvoker ?: return null
+        if (partialTranscript.length < 30) return null
+        val raw = runCatching {
+            inv.invoke(
+                "你是电话意图判断器。只输出一句不超过14字的意图短语，不要解释、不要JSON、不要标点。",
+                "以下是通话的部分转写，判断来电目的：\n$partialTranscript\n意图："
+            )
+        }.getOrNull().orEmpty()
+        val cleaned = raw
+            .replace(Regex("```[a-zA-Z]*"), "")
+            .replace(Regex("<[^>]{1,16}>"), "")      // 去掉 <eop>、</s>、<|im_end|> 之类
+            .replace(Regex("[\n\r]+"), " ")
+            .trim()
+            .trim('。', '，', ',', '.', '"', '“', '”', '：', ':')
+            .take(24)
+            .trim()
+        return cleaned.ifBlank { null }
+    }
+
     private fun systemPrompt(): String = """
         你是通话录音分析器。根据通话信息和转写文本判断这通电话的目的，输出结构化结果。
 

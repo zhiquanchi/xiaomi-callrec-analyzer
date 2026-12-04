@@ -21,7 +21,9 @@ data class CallRecord(
     val result: CallAnalysisResult? = null,
     val errorMessage: String? = null,
     // 分析过程中的实时转写（不落盘），用于边转写边给用户看
-    val partialTranscript: String = ""
+    val partialTranscript: String = "",
+    // 边转写边推断出的初步意图（不断刷新，最终以 result.intent 为准）
+    val partialIntent: String = ""
 ) {
     val id: String get() = fileName
 

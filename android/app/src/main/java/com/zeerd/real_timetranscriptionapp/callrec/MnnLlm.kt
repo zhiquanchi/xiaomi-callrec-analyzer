@@ -30,6 +30,7 @@ class MnnLlm(
         return cost
     }
 
+    @Synchronized
     fun generate(
         systemPrompt: String,
         userPrompt: String,
@@ -42,6 +43,7 @@ class MnnLlm(
 
     fun isReady(): Boolean = handle != 0L
 
+    @Synchronized
     override fun close() {
         if (handle != 0L) {
             runCatching { nativeFree(handle) }
