@@ -304,7 +304,9 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
     private suspend fun runInference(
         litertEngine: Engine,
         systemPrompt: String,
-        prompt: String
+        prompt: String,
+        onToken: ((String) -> Unit)? = null,
+        maxOutputTokens: Int? = null
     ): String {
         return try {
             var fullResponse = ""
@@ -318,11 +320,16 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
                 prompt
             }
 
-            val conversation = litertEngine.createConversation()
+            val conversation = if (maxOutputTokens != null) {
+                litertEngine.createConversation(ConversationConfig(maxOutputToken = maxOutputTokens))
+            } else {
+                litertEngine.createConversation()
+            }
             try {
                 val responseBuilder = StringBuilder()
                 conversation?.sendMessageAsync(combinedPrompt)?.collect { partialResponse ->
                     val partial = partialResponse.toString()
+                    if (partial.isNotEmpty()) onToken?.invoke(partial)
                     responseBuilder.append(partial)
                 }
                 val rawResponseParts = responseBuilder.toString().split("</think>")
@@ -351,7 +358,12 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
      * 给「通话录音分析」用的通用入口：等引擎就绪后执行一次推理。
      * 引擎尚未初始化完（下载/导入后首次使用）时最多等 90 秒。
      */
-    suspend fun analyzeCall(systemPrompt: String, prompt: String): String {
+    suspend fun analyzeCall(
+        systemPrompt: String,
+        prompt: String,
+        onToken: ((String) -> Unit)? = null,
+        maxOutputTokens: Int? = null
+    ): String {
         var waited = 0
         while (engine == null && waited < 90_000) {
             delay(300)
@@ -361,7 +373,7 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
             Log.w(TAG, "[CALL_ANALYSIS] Engine not ready after ${waited}ms")
             return ""
         }
-        return runInference(litertEngine, systemPrompt, prompt)
+        return runInference(litertEngine, systemPrompt, prompt, onToken, maxOutputTokens)
     }
 
     fun release() {

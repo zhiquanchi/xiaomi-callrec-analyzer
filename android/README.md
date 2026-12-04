@@ -34,6 +34,11 @@
   也可点顶部「选择」图标进入选择模式后逐条勾选；勾选后可批量**删除**录音（带二次确认，文件永久删除）；
 - 分析结果自动保存在应用私有目录，可一键导出 CSV。
 
+## 推理框架选型
+
+对比了 LiteRT-LM（GPU）与 llama.cpp（CPU，同模型 GGUF），实测 LiteRT 总耗时快约 3 倍，
+因此保留 LiteRT-LM 作为唯一推理后端；详见 `docs/推理框架对比基准.md`。
+
 ## 内存与模型推荐
 
 参考主流端侧框架（PocketPal / Google AI Edge Gallery / Off Grid AI）的做法，按设备实际可用内存推荐模型规模：
