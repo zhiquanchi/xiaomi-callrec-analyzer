@@ -1,14 +1,15 @@
 # 小米通话录音分析（Android）
 
-在手机上离线分析小米/Redmi 系统录音机产生的**通话录音**：流式转写 → 意图 → 大纲，全程不联网。
+在手机上分析小米/Redmi 系统录音机产生的**通话录音**：流式转写 → 意图 → 大纲。默认全程离线；也可以按需接入 OpenAI 兼容的远程大模型。
 
 > 当前实现基于 [zeerd/Real-timeTranscription](https://github.com/zeerd/Real-timeTranscription)（MIT）改造，
-> 保留其 VAD / sherpa-onnx / LiteRT 链路，新增「通话录音扫描 + 本地 LLM 分析」模块。
+> 保留其 VAD / sherpa-onnx / LiteRT 链路，新增「通话录音扫描 + 本地/远程 LLM 分析」模块。
 
 ## 功能
 
 - 扫描 `MIUI/sound_recorder/call_rec/`（需「所有文件访问」权限），不自动分析，由用户逐条选择
 - 本地推理：ASR 用 **sherpa-onnx SenseVoice**，意图/大纲用 **MNN-LLM（Qwen2.5-1.5B）**，LiteRT 作为回退
+- **远程大模型（可选）**：设置页填 OpenAI 兼容的 Base URL / API Key / 模型名（DeepSeek、OpenAI、通义、局域网 Ollama 等），最终分析走远程并跳过本地 LLM 加载；转写仍在手机本地完成
 - **流式转写**：边转写边显示文字，并实时给出「初步判断：…」
 - 分析中可随时**停止**或**删除**（删除会同时中止 ASR 与后续意图分析）
 - 自学习**意图表**：模型自主决定意图措辞，常用意图可复用，措辞逐渐收敛
@@ -50,6 +51,24 @@ scripts/install_to_device.sh     # 3. 装 APK + 推模型 + 授权
 | LLM（默认） | Qwen2.5-1.5B-Instruct-MNN | 786 MB |
 | LLM（回退） | MiniCPM5-1B（LiteRT） | 793 MB |
 | VAD | silero_vad.onnx（打包在 APK） | 2 MB |
+
+## 远程大模型（可选）
+
+设置 → **远程大模型**：
+
+1. 打开「使用远程模型」，填 **Base URL**、**API Key**、**模型名**，点「测试连接」验证；
+2. 预置了 DeepSeek / OpenAI / 局域网 Ollama 三个快捷项，也可以填任意 OpenAI 兼容端点
+   （通义、Moonshot、vLLM、LM Studio……）；
+3. 开启后最终分析走远程，不再加载本地 0.8 GB LLM；ASR 仍在手机本地完成。
+
+需要注意：
+
+- 转写文本会发送到所填地址；API Key 只保存在本机 SharedPreferences
+- 支持 `http://` 局域网端点（如 `http://192.168.1.10:11434/v1`），公网服务请用 `https`
+- 远程失败时该条自动回退到规则分析，结果卡片的来源标签会显示「远程模型 / 本地模型 / 规则」
+- 「边转写边猜意图」始终用本地模型，避免每 1.2 秒请求一次远程 API
+
+实现使用开源的 [openai-kotlin](https://github.com/Aallam/openai-kotlin)（MIT）+ OkHttp 引擎。
 
 ## 实测（Mi 10 Ultra / 骁龙 865 / 8 GB）
 
