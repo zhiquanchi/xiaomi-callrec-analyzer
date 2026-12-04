@@ -276,6 +276,8 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
+                val chipProfile = remember { com.zeerd.real_timetranscriptionapp.callrec.ChipProbe.probe(context) }
+                val chipPlan = remember { com.zeerd.real_timetranscriptionapp.callrec.ChipProbe.plan(chipProfile) }
                 val mem = remember { com.zeerd.real_timetranscriptionapp.callrec.ModelMemoryAdvisor.read(context) }
                 val rec = remember { com.zeerd.real_timetranscriptionapp.callrec.ModelMemoryAdvisor.recommend(mem) }
                 val selectedLlm = customModels.firstOrNull { it.id == selectedLlmModelId.value }
@@ -288,6 +290,28 @@ fun SettingsScreen(
                     shape = MaterialTheme.shapes.large
                 ) {
                     Column(Modifier.padding(16.dp)) {
+                        Text("芯片架构与运行方案", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            com.zeerd.real_timetranscriptionapp.callrec.ChipProbe.summary(chipProfile),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "→ ${chipPlan.modelTier} · ${chipPlan.backend} · ${chipPlan.threads} 线程",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        chipPlan.reasons.forEach { reason ->
+                            Text(
+                                "· $reason",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Text("设备内存与模型建议", style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(4.dp))
                         Text(

@@ -172,10 +172,24 @@ object CallRecController {
             _scanMessage.value = "没有可用的语音识别模型，请到设置页下载（推荐 SenseVoice Small）"
             return null
         }
+        // 芯片探测 → 决定用哪个后端、几线程（NPU/GPU/CPU）
+        val profile = ChipProbe.probe(appContext)
+        val plan = ChipProbe.plan(profile)
+        val mnnBackend = when {
+            plan.backend.startsWith("GPU") &&
+                File(appContext.applicationInfo.nativeLibraryDir, "libMNN_CL.so").exists() -> "opencl"
+            else -> "cpu"
+        }
+        Log.i(
+            TAG,
+            "芯片方案：${profile.socModel} · ${plan.modelTier} · ${plan.backend} · " +
+                "${plan.threads} 线程（实际后端=$mnnBackend）"
+        )
+
         // 优先 MNN-LLM（Qwen2.5-1.5B）：实测 JSON 成功率与速度都优于 LiteRT+MiniCPM5-1B
         val mnnDir = File(appContext.filesDir, "models/mnn-qwen")
         val mnnInvoker = if (File(mnnDir, "config.json").exists() && File(mnnDir, "llm.mnn.weight").exists()) {
-            val engine = MnnLlm(mnnDir.absolutePath, threads = 8)
+            val engine = MnnLlm(mnnDir.absolutePath, threads = plan.threads, backend = mnnBackend)
             val loadMs = engine.load()
             if (loadMs > 0 && engine.isReady()) {
                 mnnLlm = engine

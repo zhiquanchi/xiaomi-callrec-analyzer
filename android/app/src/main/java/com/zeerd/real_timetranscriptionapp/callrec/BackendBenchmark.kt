@@ -92,6 +92,24 @@ object BackendBenchmark {
                 null
             }
 
+            val mnn4 = runCatching {
+                val before = availMb(context)
+                val engine = MnnLlm(mnnModelDir.absolutePath, threads = 4)
+                val load = engine.load()
+                val start = System.currentTimeMillis()
+                var ttft = 0L
+                var first = true
+                val out = engine.generate(SYSTEM_PROMPT, userPrompt(), 800) { _ ->
+                    if (first) { first = false; ttft = System.currentTimeMillis() - start }
+                }
+                val total = System.currentTimeMillis() - start
+                engine.close()
+                newMetrics("MNN-LLM (Qwen2.5-1.5B, CPU×4)", load, ttft, total, out, before, availMb(context))
+            }.getOrElse {
+                Log.e(TAG, "MNN x4 失败", it)
+                null
+            }
+
             val mnn = runCatching {
                 val before = availMb(context)
                 val engine = MnnLlm(mnnModelDir.absolutePath, threads = 8)
@@ -126,6 +144,7 @@ object BackendBenchmark {
             }
             append(litert)
             append(mnn)
+            append(mnn4)
 
             val winner = when {
                 litert == null && mnn == null -> "都失败"
