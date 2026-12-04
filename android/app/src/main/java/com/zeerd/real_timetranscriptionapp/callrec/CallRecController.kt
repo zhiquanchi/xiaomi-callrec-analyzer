@@ -39,6 +39,7 @@ object CallRecController {
     private lateinit var modelManager: ModelManager
     private lateinit var store: CallRecordStore
     private lateinit var durationCache: CallDurationCache
+    private lateinit var intentCatalog: IntentCatalog
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _records = MutableStateFlow<List<CallRecord>>(emptyList())
@@ -75,6 +76,7 @@ object CallRecController {
         modelManager = models
         store = CallRecordStore(appContext)
         durationCache = CallDurationCache(appContext)
+        intentCatalog = IntentCatalog(appContext)
         _hasPermission.value = CallRecordScanner.hasAllFilesAccess(appContext)
     }
 
@@ -183,7 +185,7 @@ object CallRecController {
         vad = newVad
         asr = newAsr
         llm = newLlm
-        analyzer = CallAnalyzer(CallTranscriber(newVad, newAsr), invoker)
+        analyzer = CallAnalyzer(CallTranscriber(newVad, newAsr), invoker, intentCatalog)
         return analyzer
     }
 
