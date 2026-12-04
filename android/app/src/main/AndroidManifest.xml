@@ -26,7 +26,10 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Theme.RealtimeTranscriptionApp">
+        <!-- usesCleartextTraffic 允许远程大模型填写自建的 http 端点（局域网 Ollama / LM Studio），
+             否则 Android 9+ 会拒绝明文请求；公网服务仍建议使用 https。 -->
 
         <!-- 后台持续录音转写的前台服务 -->
         <service

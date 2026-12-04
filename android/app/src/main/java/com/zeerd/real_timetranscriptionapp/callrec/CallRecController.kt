@@ -76,6 +76,7 @@ object CallRecController {
     private var asr: WhisperWrapper? = null
     private var llm: LocalLlmManager? = null
     private var mnnLlm: MnnLlm? = null
+    private var remoteLlm: RemoteLlmClient? = null
     private var analyzer: CallAnalyzer? = null
 
     fun init(context: Context, models: ModelManager) {
@@ -175,6 +176,29 @@ object CallRecController {
             _scanMessage.value = "没有可用的语音识别模型，请到设置页下载（推荐 SenseVoice Small）"
             return null
         }
+        // 远程大模型优先：开启后不再加载 0.8GB 本地模型，ASR 仍在本地跑。
+        val remoteConfig = RemoteLlmStore.load(appContext)
+        if (remoteConfig.isReady) {
+            val remote = RemoteLlmClient(remoteConfig)
+            val newVad = SileroVadWrapper(appContext)
+            val newAsr = WhisperWrapper(appContext, asrModelId, modelManager.getModelDir(asrModelId))
+            vad = newVad
+            asr = newAsr
+            llm = null
+            mnnLlm = null
+            remoteLlm = remote
+            // 边转写边猜意图不走向远程：每 1.2 秒一次请求既慢又费额度，本地模型缺省时就不显示初步判断。
+            analyzer = CallAnalyzer(
+                transcriber = CallTranscriber(newVad, newAsr),
+                llmInvoker = CallAnalyzer.LlmInvoker { system, prompt -> remote.complete(system, prompt) },
+                intentCatalog = intentCatalog,
+                quickInvoker = null,
+                llmSource = "remote"
+            )
+            Log.i(TAG, "分析后端：远程模型 ${remoteConfig.model} @ ${remoteConfig.baseUrl}")
+            return analyzer
+        }
+
         // 芯片探测 → 决定用哪个后端、几线程（NPU/GPU/CPU）
         val profile = ChipProbe.probe(appContext)
         val plan = ChipProbe.plan(profile)
@@ -344,14 +368,28 @@ object CallRecController {
         Log.i(TAG, "收到内存回收信号，已立即释放引擎")
     }
 
+    /** 设置页改完远程/本地 LLM 配置后调用：丢弃当前引擎，下次分析按新配置重建。 */
+    fun invalidateEngines() {
+        if (_running.value) {
+            Log.i(TAG, "分析进行中，配置改动将在本次结束后生效")
+            return
+        }
+        idleReleaseJob?.cancel()
+        idleReleaseJob = null
+        releaseEngines()
+        Log.i(TAG, "配置已变更，已释放引擎以便重建")
+    }
+
     @Synchronized
     private fun releaseEngines() {
         runCatching { asr?.close() }
         runCatching { llm?.release() }
         runCatching { mnnLlm?.close() }
+        runCatching { remoteLlm?.close() }
         asr = null
         llm = null
         mnnLlm = null
+        remoteLlm = null
         vad = null
         analyzer = null
     }

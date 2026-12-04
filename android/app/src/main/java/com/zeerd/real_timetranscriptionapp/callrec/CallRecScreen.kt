@@ -90,6 +90,10 @@ fun CallRecScreen(
     val progressFraction by CallRecController.progressFraction.collectAsState()
     val scanMessage by CallRecController.scanMessage.collectAsState()
 
+    val context = LocalContext.current
+    // 远程模式下的副标题，避免仍写着「离线分析」；返回本页时会重新读取配置
+    val remoteMode = remember { RemoteLlmStore.load(context).isReady }
+
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("全部") }
     var exportMessage by remember { mutableStateOf<String?>(null) }
@@ -133,7 +137,7 @@ fun CallRecScreen(
                     Column {
                         Text("通话录音", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
-                            "本地模型 · 离线分析",
+                            if (remoteMode) "远程模型 · 转写本地" else "本地模型 · 离线分析",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1082,7 +1086,14 @@ private fun IntentCard(result: CallAnalysisResult) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill(result.sentiment, Color.White)
                 Pill("紧急度 ${result.urgency}", Color.White)
-                Pill(if (result.source == "llm") "本地模型" else "规则", Color.White)
+                Pill(
+                    when (result.source) {
+                        "remote" -> "远程模型"
+                        "llm" -> "本地模型"
+                        else -> "规则"
+                    },
+                    Color.White
+                )
             }
         }
     }

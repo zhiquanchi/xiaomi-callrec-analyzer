@@ -18,7 +18,9 @@ class CallAnalyzer(
     private val llmInvoker: LlmInvoker?,
     private val intentCatalog: IntentCatalog? = null,
     // 轻量「边转写边判意图」用的调用器（输出很短，独立于最终分析）
-    private val quickInvoker: LlmInvoker? = null
+    private val quickInvoker: LlmInvoker? = null,
+    // 最终分析结果来源标记："llm"（本地）/ "remote"（远程）
+    private val llmSource: String = "llm"
 ) {
 
     /** 抽象一下，便于在没有 LLM 模型时传 null，也便于单元测试。 */
@@ -60,10 +62,12 @@ class CallAnalyzer(
 
         var llmCost = 0L
         if (llmInvoker != null) {
-            onProgress(Progress("本地模型分析中…", 0.75f))
+            onProgress(Progress(if (llmSource == "remote") "远程模型分析中…" else "本地模型分析中…", 0.75f))
             val llmStart = System.currentTimeMillis()
             val raw = runCatching {
                 llmInvoker.invoke(systemPrompt(), buildUserPrompt(record, transcript.text))
+            }.onFailure {
+                Log.w(TAG, "LLM 调用失败（来源=$llmSource），退化为规则分析", it)
             }.getOrNull().orEmpty()
             llmCost = System.currentTimeMillis() - llmStart
 
@@ -72,7 +76,7 @@ class CallAnalyzer(
                 intentCatalog?.record(parsed.intent)
                 return@withContext parsed.copy(
                     transcript = transcript.text,
-                    source = "llm",
+                    source = llmSource,
                     asrCostMs = asrCost,
                     llmCostMs = llmCost,
                     analyzedAtMs = System.currentTimeMillis()

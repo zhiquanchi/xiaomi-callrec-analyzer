@@ -42,7 +42,7 @@ enum class AnalysisState {
 
 /**
  * 单条通话的分析结果：意图、分类、大纲、待办等。
- * 由本地 LLM 产出；LLM 不可用时由规则引擎兜底（source 字段标明）。
+ * 由本地或远程 LLM 产出；LLM 不可用时由规则引擎兜底（source 字段标明）。
  */
 data class CallAnalysisResult(
     val intent: String = "",
@@ -53,7 +53,7 @@ data class CallAnalysisResult(
     val sentiment: String = "中性",
     val urgency: String = "低",
     val transcript: String = "",
-    val source: String = "rule",     // "llm" 或 "rule"
+    val source: String = "rule",     // "llm"（本地）/ "remote"（远程）/ "rule"
     val analyzedAtMs: Long = System.currentTimeMillis(),
     val asrCostMs: Long = 0,
     val llmCostMs: Long = 0
