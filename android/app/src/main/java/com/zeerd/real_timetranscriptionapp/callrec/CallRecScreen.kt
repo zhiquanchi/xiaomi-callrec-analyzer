@@ -223,11 +223,15 @@ fun CallRecScreen(
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (!hasPermission) PermissionCard()
 
-            StatsCard(
-                total = records.size,
-                analyzed = analyzedCount,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
+            if (records.isEmpty() && loading) {
+                SkeletonStatsCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            } else {
+                StatsCard(
+                    total = records.size,
+                    analyzed = analyzedCount,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
 
             if (running || progressText != null) {
                 ProgressCard(
@@ -260,7 +264,13 @@ fun CallRecScreen(
             }
 
             if (filtered.isEmpty()) {
-                EmptyState(loading, hasPermission)
+                if (loading && records.isEmpty()) {
+                    // 首次冷启动：用骨架屏占位，比「正在扫描…」更少视觉抖动
+                    Spacer(Modifier.height(6.dp))
+                    SkeletonCallList(rows = 7)
+                } else {
+                    EmptyState(loading, hasPermission)
+                }
             } else {
                 LazyColumn(
                     state = listState,
