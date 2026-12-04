@@ -102,7 +102,8 @@ class MainActivity : ComponentActivity() {
                             onOpenDetail = { fileName ->
                                 navController.navigate("callDetail/${android.net.Uri.encode(fileName)}")
                             },
-                            onOpenRealtime = { navController.navigate("transcription") }
+                            onOpenRealtime = { navController.navigate("transcription") },
+                            onOpenSettings = { navController.navigate("settings") }
                         )
                     }
                     composable(

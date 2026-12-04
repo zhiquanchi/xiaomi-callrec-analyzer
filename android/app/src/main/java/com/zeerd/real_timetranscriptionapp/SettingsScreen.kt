@@ -274,6 +274,48 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
+                val mem = remember { com.zeerd.real_timetranscriptionapp.callrec.ModelMemoryAdvisor.read(context) }
+                val rec = remember { com.zeerd.real_timetranscriptionapp.callrec.ModelMemoryAdvisor.recommend(mem) }
+                val selectedLlm = customModels.firstOrNull { it.id == selectedLlmModelId.value }
+                val warn = com.zeerd.real_timetranscriptionapp.callrec.ModelMemoryAdvisor.warningFor(
+                    mem,
+                    modelSizeMb = selectedLlm?.let { parseSizeMb(it.sizeLabel) } ?: 0L
+                )
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("设备内存与模型建议", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            com.zeerd.real_timetranscriptionapp.callrec.ModelMemoryAdvisor.summary(mem),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            rec.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Text(
+                            rec.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                        )
+                        if (warn != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "⚠ $warn",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+            item {
                 Text(
                     text = stringResource(R.string.language),
                     style = MaterialTheme.typography.titleLarge
@@ -836,5 +878,16 @@ fun ModelItem(
                 }
             }
         }
+    }
+}
+
+/** 把 "~793MB" / "~1.0GB" 这类展示文案转成 MB，用于内存预算比较。 */
+private fun parseSizeMb(label: String): Long {
+    val t = label.lowercase().replace("~", "").trim()
+    val num = Regex("([0-9]+(?:\\.[0-9]+)?)").find(t)?.groupValues?.get(1)?.toDoubleOrNull() ?: return 0L
+    return when {
+        t.contains("gb") -> (num * 1024).toLong()
+        t.contains("mb") -> num.toLong()
+        else -> 0L
     }
 }

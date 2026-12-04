@@ -34,6 +34,15 @@
   也可点顶部「选择」图标进入选择模式后逐条勾选；勾选后可批量**删除**录音（带二次确认，文件永久删除）；
 - 分析结果自动保存在应用私有目录，可一键导出 CSV。
 
+## 内存与模型推荐
+
+参考主流端侧框架（PocketPal / Google AI Edge Gallery / Off Grid AI）的做法，按设备实际可用内存推荐模型规模：
+
+- `ModelMemoryAdvisor` 读取 `ActivityManager.MemoryInfo`（totalMem / availMem / lowMemory / isLowRamDevice）；
+- 预算 = min(可用内存 × 65%, 总内存 × 45%)，据此给出 0.5B / 1B / 2B / 3–4B 的推荐；
+- 设置页顶部显示「设备内存与模型建议」，当前模型超出预算时给出警告；
+- 引擎闲置 2 分钟自动 `Engine.close()`，系统 `onTrimMemory` 时立即释放。
+
 ## 提示词与意图表
 
 - 提示词只给 **JSON 字段定义**，不含任何示例输出（few-shot 会让 1B 模型整段照抄，

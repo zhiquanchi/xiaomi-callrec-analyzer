@@ -3,6 +3,7 @@ package com.zeerd.real_timetranscriptionapp
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ComponentCallbacks2
 import android.os.Build
 import android.util.Log
 
@@ -37,6 +38,14 @@ class TranscriptionApplication : Application() {
         // 通话录音分析模块（扫描系统录音目录 + 本地模型分析）
         com.zeerd.real_timetranscriptionapp.callrec.CallRecController.init(this, modelManager)
         createNotificationChannel()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // 系统内存紧张：立刻释放本地模型，避免被 LMK 直接杀进程
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            runCatching { com.zeerd.real_timetranscriptionapp.callrec.CallRecController.releaseNow() }
+        }
     }
 
     private fun createNotificationChannel() {

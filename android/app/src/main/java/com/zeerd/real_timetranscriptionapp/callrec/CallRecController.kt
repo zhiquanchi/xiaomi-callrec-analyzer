@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -66,6 +67,8 @@ object CallRecController {
     val progressFraction = _progressFraction.asStateFlow()
 
     private var job: Job? = null
+    // 引擎闲置释放：分析结束后不立刻卸载，2 分钟内再次分析可直接复用，超时再真正 close
+    private var idleReleaseJob: Job? = null
     private var vad: SileroVadWrapper? = null
     private var asr: WhisperWrapper? = null
     private var llm: LocalLlmManager? = null
@@ -195,6 +198,7 @@ object CallRecController {
     /** 批量分析（顺序执行，避免同时跑多个 ASR/LLM 实例把内存打爆） */
     fun analyzeList(targets: List<CallRecord>) {
         if (_running.value || targets.isEmpty()) return
+        idleReleaseJob?.cancel()
         _running.value = true
         job = scope.launch {
             try {
@@ -228,7 +232,7 @@ object CallRecController {
                 _progressText.value = null
                 _progressFraction.value = 0f
                 _running.value = false
-                releaseEngines()
+                scheduleIdleRelease()
             }
         }
     }
@@ -240,6 +244,25 @@ object CallRecController {
         _progressText.value = null
     }
 
+    /** 分析结束后延迟释放，避免下一条分析又要重新加载 0.8GB 模型。 */
+    private fun scheduleIdleRelease() {
+        idleReleaseJob?.cancel()
+        idleReleaseJob = scope.launch {
+            delay(120_000)
+            releaseEngines()
+            Log.i(TAG, "引擎闲置 2 分钟，已释放")
+        }
+    }
+
+    /** 系统内存紧张时立即释放（由 Application.onTrimMemory 调用）。 */
+    fun releaseNow() {
+        idleReleaseJob?.cancel()
+        idleReleaseJob = null
+        releaseEngines()
+        Log.i(TAG, "收到内存回收信号，已立即释放引擎")
+    }
+
+    @Synchronized
     private fun releaseEngines() {
         runCatching { asr?.close() }
         runCatching { llm?.release() }

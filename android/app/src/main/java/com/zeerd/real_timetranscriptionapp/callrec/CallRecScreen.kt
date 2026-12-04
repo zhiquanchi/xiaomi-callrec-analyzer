@@ -78,7 +78,8 @@ private fun categoryColor(category: String): Color = when (category) {
 @Composable
 fun CallRecScreen(
     onOpenDetail: (String) -> Unit,
-    onOpenRealtime: () -> Unit
+    onOpenRealtime: () -> Unit,
+    onOpenSettings: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val records by CallRecController.records.collectAsState()
@@ -153,6 +154,14 @@ fun CallRecScreen(
                             Icon(Icons.Default.Settings, "更多", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Default.Settings, null) },
+                                text = { Text("模型与内存设置") },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenSettings()
+                                }
+                            )
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Default.CheckCircle, null) },
                                 text = { Text("进入多选") },

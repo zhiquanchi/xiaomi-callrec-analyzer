@@ -365,6 +365,9 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
     }
 
     fun release() {
+        // 真正把 LiteRT Engine 关掉，否则 native 权重会一直占着（实测 400MB+）
+        runCatching { engine?.close() }
+        engine = null
         scope.cancel()
     }
 }
