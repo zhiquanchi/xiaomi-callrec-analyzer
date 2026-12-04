@@ -15,6 +15,9 @@ commons-compress = "1.26.1"
 litert = "0.19.1"
 litert-core = "1.4.2"
 litert-gpu = "1.4.2"
+# 远程 LLM：openai-kotlin（MIT，兼容 OpenAI/DeepSeek/Ollama 等 OpenAI 协议）
+openai = "4.2.0"
+ktor = "3.0.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -28,6 +31,8 @@ androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecyc
 litertlm = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litert" }
 litert-core = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert-core" }
 litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version.ref = "litert-gpu" }
+openai-client = { group = "com.aallam.openai", name = "openai-client", version.ref = "openai" }
+ktor-client-okhttp = { group = "io.ktor", name = "ktor-client-okhttp", version.ref = "ktor" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version = "2.8.5" }

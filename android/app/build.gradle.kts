@@ -77,6 +77,9 @@ dependencies {
     implementation("com.github.Mironlive:swipe-select-compose:0.1.0")
     implementation(libs.litertlm)
     implementation(libs.litert.gpu)
+    // 远程大模型（OpenAI 协议）：开源 SDK openai-kotlin + OkHttp 引擎
+    implementation(libs.openai.client)
+    implementation(libs.ktor.client.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
     implementation("androidx.navigation:navigation-compose:2.8.5")
