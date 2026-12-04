@@ -48,6 +48,19 @@ android {
         buildConfig = true
     }
 
+    // MNN-LLM JNI（用于和 LiteRT-LM 对比）
+    ndkVersion = "27.2.12479018"
+    defaultConfig {
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
+    }
+
     packaging {
         jniLibs {
             pickFirsts += "**/libonnxruntime.so"

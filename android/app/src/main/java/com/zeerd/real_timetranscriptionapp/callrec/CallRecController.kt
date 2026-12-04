@@ -72,6 +72,7 @@ object CallRecController {
     private var vad: SileroVadWrapper? = null
     private var asr: WhisperWrapper? = null
     private var llm: LocalLlmManager? = null
+    private var mnnLlm: MnnLlm? = null
     private var analyzer: CallAnalyzer? = null
 
     fun init(context: Context, models: ModelManager) {
@@ -171,18 +172,29 @@ object CallRecController {
             _scanMessage.value = "没有可用的语音识别模型，请到设置页下载（推荐 SenseVoice Small）"
             return null
         }
+        // 优先 MNN-LLM（Qwen2.5-1.5B）：实测 JSON 成功率与速度都优于 LiteRT+MiniCPM5-1B
+        val mnnDir = File(appContext.filesDir, "models/mnn-qwen")
+        val mnnInvoker = if (File(mnnDir, "config.json").exists() && File(mnnDir, "llm.mnn.weight").exists()) {
+            val engine = MnnLlm(mnnDir.absolutePath, threads = 8)
+            val loadMs = engine.load()
+            if (loadMs > 0 && engine.isReady()) {
+                mnnLlm = engine
+                CallAnalyzer.LlmInvoker { system, prompt -> engine.generate(system, prompt, 800) }
+            } else {
+                runCatching { engine.close() }
+                null
+            }
+        } else null
+
         val llmModelId = modelManager.getSelectedLlmModelId()
         val llmReady = llmModelId.isNotEmpty() && modelManager.isModelReady(llmModelId)
 
         val newVad = SileroVadWrapper(appContext)
         val newAsr = WhisperWrapper(appContext, asrModelId, modelManager.getModelDir(asrModelId))
-        val newLlm = if (llmReady) {
+        val newLlm = if (mnnInvoker == null && llmReady) {
             LocalLlmManager(appContext, modelManager.getModelDir(llmModelId))
-        } else {
-            Log.w(TAG, "LLM 模型不可用（$llmModelId），将使用规则分析")
-            null
-        }
-        val invoker = newLlm?.let { manager ->
+        } else null
+        val invoker = mnnInvoker ?: newLlm?.let { manager ->
             CallAnalyzer.LlmInvoker { system, prompt -> manager.analyzeCall(system, prompt) }
         }
         vad = newVad
@@ -266,8 +278,10 @@ object CallRecController {
     private fun releaseEngines() {
         runCatching { asr?.close() }
         runCatching { llm?.release() }
+        runCatching { mnnLlm?.close() }
         asr = null
         llm = null
+        mnnLlm = null
         vad = null
         analyzer = null
     }

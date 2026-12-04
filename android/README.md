@@ -36,8 +36,16 @@
 
 ## 推理框架选型
 
-对比了 LiteRT-LM（GPU）与 llama.cpp（CPU，同模型 GGUF），实测 LiteRT 总耗时快约 3 倍，
-因此保留 LiteRT-LM 作为唯一推理后端；详见 `docs/推理框架对比基准.md`。
+对比了三个后端（同机同提示词）：
+
+| 后端 | 模型 | 总耗时 | JSON 成功率 |
+|---|---|---|---|
+| LiteRT-LM（GPU） | MiniCPM5-1B | 22–36 s | 不稳定 |
+| llama.cpp（CPU） | MiniCPM5-1B GGUF | 69.8 s | 差 |
+| **MNN-LLM（CPU）** | **Qwen2.5-1.5B** | **23.4 s** | **稳定** |
+
+最终选择 **MNN-LLM 作为默认后端**（更快、JSON 稳定），LiteRT-LM 保留为回退；
+详见 `docs/推理框架对比基准.md`。
 
 ## 内存与模型推荐
 

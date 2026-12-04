@@ -52,6 +52,8 @@ fun SettingsScreen(
     val selectedAudioSource = remember { mutableIntStateOf(modelManager.getAudioSource()) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var benchRunning by remember { mutableStateOf(false) }
+    var benchReport by remember { mutableStateOf<String?>(null) }
 
     // 调试：把每段切好的音频落盘为 WAV（文件名与记录文件时间戳一致）
     val dumpWavEnabled = remember { mutableStateOf(modelManager.isDumpWavEnabled()) }
@@ -310,6 +312,57 @@ fun SettingsScreen(
                                 "⚠ $warn",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                val litertDir = File(context.filesDir, "models/llm-minicpm5-1b")
+                val mnnDir = File(context.filesDir, "models/mnn-qwen")
+                Column {
+                    Text("推理后端对比", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "LiteRT-LM（MiniCPM5-1B GPU） vs MNN-LLM（Qwen2.5-1.5B CPU），同一段转写与提示词。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        enabled = !benchRunning && litertDir.exists() && mnnDir.exists(),
+                        onClick = {
+                            scope.launch {
+                                benchRunning = true
+                                benchReport = runCatching {
+                                    com.zeerd.real_timetranscriptionapp.callrec.BackendBenchmark.run(
+                                        context, litertDir, mnnDir
+                                    )
+                                }.getOrElse { "基准失败：${it.message}" }
+                                benchRunning = false
+                            }
+                        }
+                    ) { Text(if (benchRunning) "测试中…" else "运行后端对比") }
+                    if (!mnnDir.exists()) {
+                        Text(
+                            "缺少 MNN 模型：${mnnDir.absolutePath}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (benchRunning) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text("约需 1–3 分钟", style = MaterialTheme.typography.labelSmall)
+                    }
+                    benchReport?.let { report ->
+                        Spacer(Modifier.height(10.dp))
+                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium) {
+                            Text(
+                                report,
+                                modifier = Modifier.padding(12.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                             )
                         }
                     }
