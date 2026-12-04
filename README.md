@@ -25,16 +25,22 @@ scripts/probe_call_rec.sh          adb 探测录音位置
 docs/                              录音位置、硬件与模型选型、推理框架基准
 ```
 
-## 构建
+## 快速开始（3 条命令）
+
+原生库和模型约 1 GB，不随仓库提交，脚本会自动搞定：
 
 ```bash
-cd android
-export JAVA_HOME=/path/to/jdk17
 export ANDROID_HOME=/path/to/android-sdk
-./gradlew assembleDebug
+export ANDROID_NDK=$ANDROID_HOME/ndk/27.2.12479018
+export JAVA_HOME=/path/to/jdk17
+
+scripts/setup_native.sh          # 1. 拉取固定版本的 MNN 并编译原生库
+scripts/fetch_models.sh          # 2. 下载 Qwen2.5-1.5B-MNN + SenseVoice
+cd android && ./gradlew assembleDebug && cd ..
+scripts/install_to_device.sh     # 3. 装 APK + 推模型 + 授权
 ```
 
-原生库（MNN）与模型文件不随仓库提交，见 [android/app/src/main/jniLibs/README.md](android/app/src/main/jniLibs/README.md)。
+详细步骤与排错见 [docs/BUILD.md](docs/BUILD.md)。
 
 ## 模型
 
