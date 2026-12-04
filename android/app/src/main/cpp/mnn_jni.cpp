@@ -62,7 +62,7 @@ private:
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_zeerd_real_1timetranscriptionapp_callrec_MnnLlm_nativeLoad(
-        JNIEnv * env, jobject, jstring jdir, jint threads) {
+        JNIEnv * env, jobject, jstring jdir, jint threads, jstring jbackend) {
     const char * dir = env->GetStringUTFChars(jdir, nullptr);
     std::string dirStr(dir);
     env->ReleaseStringUTFChars(jdir, dir);
@@ -70,7 +70,11 @@ Java_com_zeerd_real_1timetranscriptionapp_callrec_MnnLlm_nativeLoad(
     if (!dirStr.empty() && dirStr.back() != '/') dirStr.push_back('/');
     Llm * llm = Llm::createLLM(dirStr + "config.json");
     if (!llm) { LOGE("createLLM failed: %s", dirStr.c_str()); return 0; }
-    std::string cfg = "{\"thread_num\":" + std::to_string(threads) + ",\"max_new_tokens\":400}";
+    const char * backend = jbackend ? env->GetStringUTFChars(jbackend, nullptr) : "cpu";
+    std::string backendStr(backend && backend[0] ? backend : "cpu");
+    if (jbackend) env->ReleaseStringUTFChars(jbackend, backend);
+    std::string cfg = "{\"thread_num\":" + std::to_string(threads) +
+                      ",\"backend_type\":\"" + backendStr + "\",\"precision\":\"low\",\"memory\":\"low\"}";
     llm->set_config(cfg);
     if (!llm->load()) {
         LOGE("llm load failed");

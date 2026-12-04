@@ -10,7 +10,8 @@ import android.util.Log
  */
 class MnnLlm(
     private val modelDir: String,
-    private val threads: Int = 8
+    private val threads: Int = 8,
+    private val backend: String = "cpu"   // "cpu" / "opencl"
 ) : AutoCloseable {
     companion object {
         private const val TAG = "MnnLlm"
@@ -23,7 +24,7 @@ class MnnLlm(
 
     fun load(): Long {
         val start = System.currentTimeMillis()
-        handle = nativeLoad(modelDir, threads)
+        handle = nativeLoad(modelDir, threads, backend)
         val cost = System.currentTimeMillis() - start
         Log.i(TAG, "MNN 模型加载 ${cost}ms, handle=$handle")
         return cost
@@ -53,7 +54,7 @@ class MnnLlm(
         fun onToken(piece: String) = onToken.invoke(piece)
     }
 
-    private external fun nativeLoad(dir: String, threads: Int): Long
+    private external fun nativeLoad(dir: String, threads: Int, backend: String): Long
     private external fun nativeGenerate(handle: Long, system: String, user: String, maxTokens: Int, cb: Any?): String
     private external fun nativeFree(handle: Long)
 }
