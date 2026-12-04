@@ -30,14 +30,19 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zeerd.real_timetranscriptionapp.callrec.CallRecController
+import com.zeerd.real_timetranscriptionapp.callrec.RemoteLlmClient
+import com.zeerd.real_timetranscriptionapp.callrec.RemoteLlmConfig
+import com.zeerd.real_timetranscriptionapp.callrec.RemoteLlmStore
 import kotlinx.coroutines.launch
 import android.util.Log
 
 data class AudioSourceOption(val name: String, val value: Int, val description: String)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     modelManager: ModelManager,
@@ -651,6 +656,138 @@ fun SettingsScreen(
                     },
                     onDelete = { modelToDelete = it }
                 )
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
+                var remoteCfg by remember { mutableStateOf(RemoteLlmStore.load(context)) }
+                var remoteTesting by remember { mutableStateOf(false) }
+                var remoteTestOk by remember { mutableStateOf(false) }
+                var remoteTestResult by remember { mutableStateOf<String?>(null) }
+                fun applyRemote(new: RemoteLlmConfig) {
+                    remoteCfg = new
+                    RemoteLlmStore.save(context, new)
+                }
+                Text("远程大模型（可选）", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "开启后，意图/摘要交给远程 OpenAI 兼容接口，不再加载本地 0.8 GB 模型；语音转写仍在手机本地完成。" +
+                        "注意：转写文本会发送到你填写的服务地址，API Key 只保存在本机。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
+                Spacer(Modifier.height(8.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("使用远程模型", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    if (remoteCfg.isReady) "当前生效：${remoteCfg.model}"
+                                    else "填完地址、密钥和模型名后生效",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Switch(
+                                checked = remoteCfg.enabled,
+                                onCheckedChange = {
+                                    Log.i("SettingsScreen", "[USER_ACTION] Remote LLM toggled: $it")
+                                    applyRemote(remoteCfg.copy(enabled = it))
+                                    CallRecController.invalidateEngines()
+                                }
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("快速填入（可改成任意 OpenAI 兼容端点）", style = MaterialTheme.typography.labelMedium)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RemoteLlmConfig.PRESETS.forEach { preset ->
+                                AssistChip(
+                                    onClick = {
+                                        Log.i("SettingsScreen", "[USER_ACTION] Remote LLM preset: ${preset.name}")
+                                        applyRemote(remoteCfg.copy(baseUrl = preset.baseUrl, model = preset.model))
+                                        CallRecController.invalidateEngines()
+                                    },
+                                    label = { Text(preset.name, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = remoteCfg.baseUrl,
+                            onValueChange = { applyRemote(remoteCfg.copy(baseUrl = it)) },
+                            label = { Text("接口地址（Base URL）") },
+                            placeholder = { Text("https://api.deepseek.com/v1") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = remoteCfg.apiKey,
+                            onValueChange = { applyRemote(remoteCfg.copy(apiKey = it)) },
+                            label = { Text("API Key") },
+                            placeholder = { Text("sk-…") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = remoteCfg.model,
+                            onValueChange = { applyRemote(remoteCfg.copy(model = it)) },
+                            label = { Text("模型名") },
+                            placeholder = { Text("deepseek-chat") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !remoteTesting &&
+                                    remoteCfg.baseUrl.isNotBlank() &&
+                                    remoteCfg.apiKey.isNotBlank() &&
+                                    remoteCfg.model.isNotBlank(),
+                                onClick = {
+                                    scope.launch {
+                                        remoteTesting = true
+                                        remoteTestResult = null
+                                        val outcome = runCatching {
+                                            RemoteLlmClient(remoteCfg).use { it.test() }
+                                        }
+                                        remoteTestOk = outcome.isSuccess
+                                        remoteTestResult = outcome.fold(
+                                            { "连接正常，模型回复：${it.take(20)}" },
+                                            { "连接失败：${it.message ?: it::class.java.simpleName}" }
+                                        )
+                                        remoteTesting = false
+                                    }
+                                }
+                            ) {
+                                if (remoteTesting) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text("测试连接")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    RemoteLlmStore.save(context, remoteCfg)
+                                    CallRecController.invalidateEngines()
+                                    Toast.makeText(context, "已保存，下次分析生效", Toast.LENGTH_SHORT).show()
+                                }
+                            ) { Text("保存并重载") }
+                        }
+                        remoteTestResult?.let {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (remoteTestOk) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
             }
 
             item {
