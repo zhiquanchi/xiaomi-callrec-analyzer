@@ -14,7 +14,7 @@
 - Xiaomi 17 Pro Max（2509FPN0BC / popsicle），HyperOS 4.0（V816），Android 17 / SDK 37
 - SoC SM8850（骁龙 8 Elite Gen 5）：8 核（6×3.63G + 2×4.61G），15.4 GB RAM，Adreno 840（OpenCL 3.0）
 - 本机本地模型上限约 4–5 GB：1B int4 轻松、2B int4 推荐、4B int4 吃紧、8B 不建议（详见 docs/手机硬件与模型选型.md）
-- serial: fbe12573，USB 连接，`adb shell` 身份为 shell(uid 2000)，属 sdcard_rw/sdcard_r 组
+- USB 连接；`adb shell` 身份为 shell(uid 2000)，属 sdcard_rw/sdcard_r 组
 
 ## 录音位置（实测）
 - 通话录音：`/storage/emulated/0/MIUI/sound_recorder/call_rec/`
