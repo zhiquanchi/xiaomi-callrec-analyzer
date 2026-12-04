@@ -84,6 +84,34 @@ class CallRecordScanner(private val context: Context) {
         val error: String? = null
     )
 
+    data class DirListing(val dir: File?, val files: List<File>, val error: String?)
+
+    /** 只列文件，不读时长：2500 个文件约几十毫秒，冷启动先用它把列表画出来。 */
+    fun listAudioFiles(): DirListing {
+        if (!hasAllFilesAccess(context)) {
+            return DirListing(recordingsDir(), emptyList(), "缺少「所有文件访问」权限")
+        }
+        val dir = defaultDirCandidates().firstOrNull { it.isDirectory }
+            ?: return DirListing(null, emptyList(), "未找到通话录音目录 $RELATIVE_DIR")
+        val files = runCatching { dir.listFiles { f -> f.isFile && f.name.endsWith(".mp3", true) } }
+            .getOrNull()?.toList().orEmpty()
+        return DirListing(dir, files, if (files.isEmpty()) "目录为空或无法读取" else null)
+    }
+
+    /** 用已知时长组装一条记录；文件名解析失败返回 null。 */
+    fun buildRecord(file: File, durationMs: Long): CallRecord? {
+        val (contact, number, ts) = parseFileName(file.name) ?: return null
+        return CallRecord(
+            fileName = file.name,
+            filePath = file.absolutePath,
+            contactName = contact,
+            phoneNumber = number,
+            startTimeMs = ts,
+            sizeBytes = file.length(),
+            durationMs = durationMs
+        )
+    }
+
     /**
      * 扫描目录并组装 [CallRecord] 列表（按时间倒序）。
      * @param durationReader 是否读取每条录音时长（2598 条约需十几秒，可关闭以加快列表加载）
@@ -123,7 +151,7 @@ class CallRecordScanner(private val context: Context) {
         return ScanResult(if (records.size > limit) records.subList(0, limit) else records, dir)
     }
 
-    private fun readDurationMs(file: File): Long {
+    fun readDurationMs(file: File): Long {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)

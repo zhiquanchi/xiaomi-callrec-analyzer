@@ -18,6 +18,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -35,6 +38,7 @@ object CallRecController {
     private lateinit var appContext: Context
     private lateinit var modelManager: ModelManager
     private lateinit var store: CallRecordStore
+    private lateinit var durationCache: CallDurationCache
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _records = MutableStateFlow<List<CallRecord>>(emptyList())
@@ -70,6 +74,7 @@ object CallRecController {
         appContext = context.applicationContext
         modelManager = models
         store = CallRecordStore(appContext)
+        durationCache = CallDurationCache(appContext)
         _hasPermission.value = CallRecordScanner.hasAllFilesAccess(appContext)
     }
 
@@ -77,22 +82,80 @@ object CallRecController {
         _hasPermission.value = CallRecordScanner.hasAllFilesAccess(appContext)
     }
 
-    /** 扫描录音目录；已分析过的结果从本地缓存合并回来。 */
+    /**
+     * 两段式加载：
+     * 1) 只列目录 + 读时长缓存，几十毫秒内先把列表画出来；
+     * 2) 后台给新增/变更的文件补时长，分批刷进 UI 并写回缓存。
+     *
+     * 之前一次性对 2500+ 文件跑 MediaMetadataRetriever，冷启动要等十几秒。
+     */
     fun refresh(limit: Int = Int.MAX_VALUE) {
         if (_loading.value) return
         _loading.value = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                CallRecordScanner(appContext).scan(durationReader = true, limit = limit)
-            }
-            _dirPath.value = result.dir?.absolutePath ?: CallRecordScanner.RELATIVE_DIR
-            _scanMessage.value = result.error
+            val scanner = CallRecordScanner(appContext)
+            val listing = withContext(Dispatchers.IO) { scanner.listAudioFiles() }
+            _dirPath.value = listing.dir?.absolutePath ?: CallRecordScanner.RELATIVE_DIR
+            _scanMessage.value = listing.error
             _hasPermission.value = CallRecordScanner.hasAllFilesAccess(appContext)
-            _records.value = result.records.map { record ->
-                val saved = store.get(record.fileName)
-                if (saved != null) record.copy(checkState = AnalysisState.DONE, result = saved) else record
+
+            if (listing.files.isEmpty()) {
+                _records.value = emptyList()
+                _loading.value = false
+                return@launch
             }
+
+            // 第一段：用缓存时长立刻出列表
+            var missing = 0
+            val quick = ArrayList<CallRecord>(listing.files.size)
+            withContext(Dispatchers.IO) {
+                for (file in listing.files) {
+                    val cached = durationCache.get(file.name, file.length(), file.lastModified())
+                    if (cached == null) missing++
+                    val record = scanner.buildRecord(file, cached ?: 0L) ?: continue
+                    val saved = store.get(record.fileName)
+                    quick.add(
+                        if (saved != null) record.copy(checkState = AnalysisState.DONE, result = saved)
+                        else record
+                    )
+                }
+            }
+            quick.sortByDescending { it.startTimeMs }
+            durationCache.retain(quick.map { it.fileName }.toSet())
+            _records.value = if (quick.size > limit) quick.subList(0, limit) else quick
             _loading.value = false
+            Log.i(TAG, "首屏 ${quick.size} 条，待补时长 $missing 条")
+
+            if (missing > 0) {
+                // 第二段：后台并发补时长（MediaMetadataRetriever 是 IO 密集，4 路并发约快 3~4 倍）
+                val todo = quick.filter { it.durationMs == 0L && File(it.filePath).exists() }
+                val fresh = HashMap<String, Long>()
+                withContext(Dispatchers.IO) {
+                    todo.chunked(64).forEach { chunk ->
+                        val results = coroutineScope {
+                            chunk.map { record ->
+                                async {
+                                    val file = File(record.filePath)
+                                    val duration = scanner.readDurationMs(file)
+                                    durationCache.put(file.name, file.length(), file.lastModified(), duration)
+                                    file.name to duration
+                                }
+                            }.awaitAll()
+                        }
+                        results.forEach { (name, duration) -> fresh[name] = duration }
+                        publishDurations(fresh)
+                        durationCache.saveQuietly()
+                    }
+                    Log.i(TAG, "补时长完成 ${fresh.size} 条")
+                }
+            }
+        }
+    }
+
+    private suspend fun publishDurations(fresh: Map<String, Long>) = withContext(Dispatchers.Main) {
+        _records.value = _records.value.map { r ->
+            val d = fresh[r.fileName]
+            if (d != null && d > 0 && r.durationMs != d) r.copy(durationMs = d) else r
         }
     }
 
