@@ -633,7 +633,14 @@ private fun CallCard(
                     }
                     record.checkState == AnalysisState.RUNNING -> {
                         Spacer(Modifier.height(4.dp))
-                        Text("正在分析…", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                        val partial = record.partialTranscript.replace("\n", " ").takeLast(40)
+                        Text(
+                            if (partial.isBlank()) "正在转写…" else "转写中：$partial",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     record.checkState == AnalysisState.FAILED -> {
                         Spacer(Modifier.height(4.dp))
@@ -837,19 +844,31 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                         Spacer(Modifier.width(6.dp))
                         Text(if (playing) "停止" else "播放")
                     }
-                    OutlinedButton(
-                        onClick = { CallRecController.analyzeOne(record) },
-                        enabled = !running,
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (record.result != null) "重新分析" else "分析")
+                    if (running && record.checkState == AnalysisState.RUNNING) {
+                        OutlinedButton(
+                            onClick = { CallRecController.cancel() },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("停止")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { CallRecController.analyzeOne(record) },
+                            enabled = !running,
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (record.result != null) "重新分析" else "分析")
+                        }
                     }
                     FilledIconButton(
                         onClick = { confirmDelete = true },
-                        enabled = !running,
                         modifier = Modifier.size(48.dp),
                         colors = IconButtonDefaults.filledIconButtonColors(
                             containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -876,7 +895,22 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text("正在分析…")
+                        Text(if (record.partialTranscript.isBlank()) "正在转写…" else "正在转写（实时）…")
+                    }
+                    if (record.partialTranscript.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            record.partialTranscript,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 12,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "已识别 ${record.partialTranscript.length} 字 · 觉得没用可以直接删",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
                 result == null -> InfoCard {
@@ -970,6 +1004,8 @@ fun CallDetailScreen(fileName: String, onBack: () -> Unit) {
                     confirmDelete = false
                     scope.launch {
                         runCatching { player.stop() }
+                        // 分析中删除：先停掉 ASR/LLM，再删文件
+                        CallRecController.cancel()
                         CallRecController.deleteRecords(listOf(record))
                         onBack()
                     }

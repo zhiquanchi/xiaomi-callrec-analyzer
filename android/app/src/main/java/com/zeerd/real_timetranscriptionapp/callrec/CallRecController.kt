@@ -221,15 +221,30 @@ object CallRecController {
                     updateRecord(record.fileName) { it.copy(checkState = AnalysisState.RUNNING, errorMessage = null) }
                     _progressText.value = "(${done + 1}/${targets.size}) ${record.displayTitle}"
                     val result = runCatching {
-                        engine.analyze(record) { p ->
-                            _progressText.value = "(${done + 1}/${targets.size}) ${record.displayTitle} · ${p.stage}"
-                            _progressFraction.value = (done + p.fraction) / targets.size
-                        }
+                        engine.analyze(
+                            record,
+                            onProgress = { p ->
+                                _progressText.value = "(${done + 1}/${targets.size}) ${record.displayTitle} · ${p.stage}"
+                                _progressFraction.value = (done + p.fraction) / targets.size
+                            },
+                            onPartialTranscript = { text ->
+                                updateRecord(record.fileName) { it.copy(partialTranscript = text) }
+                            }
+                        )
+                    }
+                    if (!isActive) {
+                        // 用户中途删除/取消：不要落结果
+                        updateRecord(record.fileName) { it.copy(partialTranscript = "") }
+                        break
                     }
                     result.onSuccess { analysis ->
                         store.put(record.fileName, analysis)
                         updateRecord(record.fileName) {
-                            it.copy(checkState = AnalysisState.DONE, result = analysis)
+                            it.copy(
+                                checkState = AnalysisState.DONE,
+                                result = analysis,
+                                partialTranscript = ""
+                            )
                         }
                     }.onFailure { e ->
                         Log.e(TAG, "分析失败 ${record.fileName}", e)

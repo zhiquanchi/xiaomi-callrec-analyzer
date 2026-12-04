@@ -44,7 +44,8 @@ class CallTranscriber(
     suspend fun transcribe(
         file: File,
         durationMs: Long,
-        onProgress: (Float) -> Unit = {}
+        onProgress: (Float) -> Unit = {},
+        onPartialText: ((String) -> Unit)? = null
     ): Transcript = withContext(Dispatchers.Default) {
         val segments = ArrayList<String>()
         val leftover = ArrayList<Float>()
@@ -64,6 +65,8 @@ class CallTranscriber(
                 if (text.isNotEmpty() && !text.startsWith("Error:")) {
                     segments.add(text)
                     speechSamples += pending.size
+                    // 流式：每识别完一段就把累计文本抛给 UI
+                    onPartialText?.invoke(segments.joinToString("\n"))
                 }
             }
             pending.clear()

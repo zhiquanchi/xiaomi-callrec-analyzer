@@ -19,7 +19,9 @@ data class CallRecord(
     val durationMs: Long,
     val checkState: AnalysisState = AnalysisState.NONE,
     val result: CallAnalysisResult? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    // 分析过程中的实时转写（不落盘），用于边转写边给用户看
+    val partialTranscript: String = ""
 ) {
     val id: String get() = fileName
 

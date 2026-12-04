@@ -31,14 +31,16 @@ class CallAnalyzer(
 
     suspend fun analyze(
         record: CallRecord,
-        onProgress: (Progress) -> Unit = {}
+        onProgress: (Progress) -> Unit = {},
+        onPartialTranscript: (String) -> Unit = {}
     ): CallAnalysisResult = withContext(Dispatchers.Default) {
         onProgress(Progress("正在转写…", 0f))
         val asrStart = System.currentTimeMillis()
         val transcript = transcriber.transcribe(
             file = File(record.filePath),
             durationMs = record.durationMs,
-            onProgress = { p -> onProgress(Progress("正在转写…", p * 0.7f)) }
+            onProgress = { p -> onProgress(Progress("正在转写…", p * 0.7f)) },
+            onPartialText = onPartialTranscript
         )
         val asrCost = System.currentTimeMillis() - asrStart
 
