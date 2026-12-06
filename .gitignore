@@ -14,4 +14,5 @@ android/local.properties
 # 大文件：APK 与预编译原生库（按 README 自行构建/下载）
 dist/
 *.apk
-android/app/src/main/jniLibs/
+android/app/src/main/jniLibs/**/*.so
+!android/app/src/main/jniLibs/README.md

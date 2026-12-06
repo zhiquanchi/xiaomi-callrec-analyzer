@@ -21,9 +21,11 @@ echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 scripts/setup_native.sh
 ```
 
-脚本会拉取固定版本的 MNN（`6b44e23`）、用 NDK 编译出
+脚本会拉取固定版本的 MNN（`6b44e23`），用 NDK 编译出
 `libMNN.so / libllm.so / libMNN_Express.so`，并拷到
-`android/app/src/main/jniLibs/arm64-v8a/`。
+`android/app/src/main/jniLibs/arm64-v8a/`。构建时传入
+`-Wl,-z,max-page-size=16384`，并检查所有 MNN ELF `LOAD` 段至少按 16 KB 对齐；
+应用自己的 `libmnn_jni.so` 也由 CMake 使用同一链接参数构建。
 
 ## 2. 下载模型（约 1 GB）
 

@@ -7,6 +7,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -24,7 +26,13 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
         }
     }
 
+    @Volatile
     private var engine: Engine? = null
+    // LiteRT native Engine/Conversation must not be entered concurrently from streaming intent and final analysis.
+    private val inferenceMutex = Mutex()
+    private val cleanupScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    @Volatile
+    private var released = false
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     // 使用无界队列：本地 LLM 推理较慢，CONFLATED 会在处理期间覆盖并丢弃后续批次，导致正式稿几乎不更新
     private val processingChannel = Channel<List<RawSpeakerTurn>>(Channel.UNLIMITED)
@@ -41,17 +49,25 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
     }
 
     private suspend fun initializeEngine(attempt: Int = 1) {
+        val initialized = inferenceMutex.withLock { initializeEngineLocked(attempt) }
+        if (initialized && processQueueStarted.compareAndSet(false, true)) {
+            processQueue()
+        }
+    }
+
+    private suspend fun initializeEngineLocked(attempt: Int): Boolean {
+        if (released) return false
         val useGpu = attempt <= 2 // 前两次尝试 GPU，失败后最后一次尝试 CPU
         val cacheDir = File(context.cacheDir, "litert_cache")
         
-        try {
+        return try {
             val modelFile = modelDir.listFiles()?.find { 
                 it.name.endsWith(".bin") || it.name.endsWith(".litertlm") || it.name.endsWith(".tflite")
             }
             
             if (modelFile == null) {
                 Log.e(TAG, "[V2_LLM] 未在目录中找到 LiteRT LM 模型: ${modelDir.absolutePath}")
-                return
+                return false
             }
 
             Log.i(TAG, "[V2_LLM] 初始化尝试 #$attempt (Backend: ${if (useGpu) "GPU" else "CPU"})")
@@ -65,13 +81,14 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
             
             val litertEngine = Engine(config)
             litertEngine.initialize()
+            if (released) {
+                litertEngine.close()
+                return false
+            }
             engine = litertEngine
 
             Log.i(TAG, "[V2_LLM] 引擎初始化成功! (Backend: ${if (useGpu) "GPU" else "CPU"})")
-            // 处理循环只启动一次，避免回退时产生多个消费者
-            if (processQueueStarted.compareAndSet(false, true)) {
-                processQueue()
-            }
+            true
         } catch (e: Exception) {
             Log.e(TAG, "[V2_LLM] 初始化失败 (Attempt #$attempt, GPU=$useGpu)", e)
             
@@ -82,13 +99,14 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
                         if (cacheDir.exists()) cacheDir.deleteRecursively()
                         cacheDir.mkdirs()
                     }
-                    initializeEngine(attempt = 2)
+                    return initializeEngineLocked(attempt = 2)
                 } else {
                     Log.w(TAG, "[V2_LLM] GPU 二次尝试依然失败，正在回退到 CPU 模式...")
-                    initializeEngine(attempt = 3)
+                    return initializeEngineLocked(attempt = 3)
                 }
             } else {
                 Log.e(TAG, "[V2_LLM] 所有初始化尝试均已失败，LLM 功能将不可用。")
+                false
             }
         }
     }
@@ -307,8 +325,9 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
         prompt: String,
         onToken: ((String) -> Unit)? = null,
         maxOutputTokens: Int? = null
-    ): String {
-        return try {
+    ): String = inferenceMutex.withLock {
+        if (released || engine !== litertEngine) return@withLock ""
+        try {
             var fullResponse = ""
             val startTime = System.currentTimeMillis()
             
@@ -346,7 +365,12 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
             if (e.message?.contains("OpenCL") == true || e.message?.contains("GPU") == true) {
                 Log.w(TAG, "[V2_LLM] 检测到 GPU 相关错误，正在尝试重启引擎并回退到 CPU...")
                 scope.launch {
-                    engine = null
+                    inferenceMutex.withLock {
+                        if (engine === litertEngine) {
+                            engine = null
+                            runCatching { litertEngine.close() }
+                        }
+                    }
                     initializeEngine(attempt = 3) // 直接回退到 CPU
                 }
             }
@@ -370,16 +394,21 @@ class LocalLlmManager(private val context: Context, private val modelDir: File) 
             waited += 300
         }
         val litertEngine = engine ?: run {
-            Log.w(TAG, "[CALL_ANALYSIS] Engine not ready after ${waited}ms")
+            Log.w(TAG, "[CALL_ANALYSIS] Engine not initialized")
             return ""
         }
         return runInference(litertEngine, systemPrompt, prompt, onToken, maxOutputTokens)
     }
 
     fun release() {
-        // 真正把 LiteRT Engine 关掉，否则 native 权重会一直占着（实测 400MB+）
-        runCatching { engine?.close() }
-        engine = null
+        released = true
         scope.cancel()
+        // Don't close the native engine while an inference is still inside LiteRT JNI.
+        cleanupScope.launch {
+            inferenceMutex.withLock {
+                runCatching { engine?.close() }
+                engine = null
+            }
+        }
     }
 }
