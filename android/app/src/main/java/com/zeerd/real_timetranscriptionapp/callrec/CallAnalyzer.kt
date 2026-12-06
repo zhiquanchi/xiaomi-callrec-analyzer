@@ -65,7 +65,10 @@ class CallAnalyzer(
             onProgress(Progress(if (llmSource == "remote") "远程模型分析中…" else "本地模型分析中…", 0.75f))
             val llmStart = System.currentTimeMillis()
             val raw = runCatching {
-                llmInvoker.invoke(systemPrompt(), buildUserPrompt(record, transcript.text))
+                llmInvoker.invoke(
+                    CallAnalysisPrompt.system(),
+                    CallAnalysisPrompt.user(record, clipTranscript(transcript.text))
+                )
             }.onFailure {
                 Log.w(TAG, "LLM 调用失败（来源=$llmSource），退化为规则分析", it)
             }.getOrNull().orEmpty()
@@ -92,19 +95,14 @@ class CallAnalyzer(
         )
     }
 
-    /**
-     * 只给 JSON 字段定义，不给任何示例输出。
-     * 之前放了一条快递示例，1B 模型会把示例整段照抄（阿里云回访被识别成"通知快递已放到驿站"）。
-     * 意图由模型自主判断，措辞可复用下面 user prompt 里的「已知意图表」。
-     */
     /** 用部分转写快速猜一个意图，给用户「边听边看」的即时反馈。 */
     suspend fun quickIntent(partialTranscript: String): String? {
         val inv = quickInvoker ?: return null
         if (partialTranscript.length < 30) return null
         val raw = runCatching {
             inv.invoke(
-                "你是电话意图判断器。只输出一句不超过14字的意图短语，不要解释、不要JSON、不要标点。",
-                "以下是通话的部分转写，判断来电目的：\n$partialTranscript\n意图："
+                "你是电话意图判断器。只依据当前转写判断说话双方要解决的问题或请求，输出不超过14字的意图短语；不要猜测、套用固定模板或参考其他通话。只输出短语，不要解释、不要JSON、不要标点。",
+                "当前通话的部分转写（唯一依据）：\n<<<转写开始>>>\n$partialTranscript\n<<<转写结束>>>\n意图："
             )
         }.getOrNull().orEmpty()
         val cleaned = raw
@@ -116,51 +114,6 @@ class CallAnalyzer(
             .take(24)
             .trim()
         return cleaned.ifBlank { null }
-    }
-
-    private fun systemPrompt(): String = """
-        你是通话录音分析器。根据通话信息和转写文本判断这通电话的目的，输出结构化结果。
-
-        只输出一个 JSON 对象，不要 Markdown、不要代码块、不要任何解释文字。
-
-        JSON 字段定义：
-        {
-          "intent": 字符串。一句话说明这通电话的目的，20 字以内。由你根据内容自主判断；
-                    如果与「已知意图表」里某项语义相同，沿用它的措辞；都不贴合就自己概括。
-          "category": 字符串。业务领域，例如快递物流、外卖生鲜、银行金融、保险理财、房产中介、
-                      求职招聘、政务公共服务、电商客服、运营商、推销骚扰、亲友、工作同事、医疗健康、其他。
-          "summary": 字符串。2 到 3 句话概括这通电话说了什么。
-          "outline": 字符串数组。3 到 5 条具体要点，按通话发生的顺序。
-          "actionItems": 字符串数组。需要后续跟进的事项；没有就输出空数组。
-          "sentiment": 字符串。只能是 正面、中性、负面 之一。
-          "urgency": 字符串。只能是 高、中、低 之一。
-        }
-
-        约束：
-        - 所有内容必须依据给定的转写文本，不得编造。
-        - intent 不能等于 category，不能只写"通话内容"或"电话沟通"。
-        - intent 只写意图本身，不要带序号、次数、括号注释或标点后缀。
-        - outline 每条都要是具体信息（谁说了什么、结论是什么），不要重复 summary。
-    """.trimIndent()
-
-    private fun buildUserPrompt(record: CallRecord, transcript: String): String {
-        val clipped = clipTranscript(transcript)
-        return buildString {
-            appendLine("联系人：${record.displayTitle}")
-            if (record.phoneNumber.isNotBlank()) appendLine("号码：${record.phoneNumber}")
-            appendLine("通话时间：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(record.startTimeMs))}")
-            appendLine("通话时长：${record.durationMs / 1000} 秒")
-            val known = intentCatalog?.top(20).orEmpty()
-            if (known.isNotEmpty()) {
-                appendLine("已知意图（可复用，也可新增；这里只是词汇，不是输出格式）：")
-                appendLine(known.joinToString("、") { it.intent })
-                appendLine()
-            }
-            appendLine("转写文本：")
-            append(clipped)
-            appendLine()
-            append("请输出 JSON：")
-        }
     }
 
     /** 超长录音只保留开头和结尾，中间截断，避免超过本地小模型的上下文。 */
